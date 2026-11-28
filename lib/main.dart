@@ -1,8 +1,12 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'data/operacoes/armazenamento_criacoes.dart';
+import 'data/operacoes/criacoes_pendentes.dart';
 import 'features/auth/owner_session.dart';
 import 'firebase_options.dart';
 import 'shared/firebase_failure.dart';
@@ -36,7 +40,21 @@ Widget ownerApp() {
     signIn: (email, password) =>
         auth.signInWithEmailAndPassword(email: email, password: password),
     signOut: auth.signOut,
-    authorizedApp: (_) => SerralheriaApp(onSignOut: auth.signOut),
+    authorizedApp: (_) => SerralheriaApp(
+      onSignOut: auth.signOut,
+      criacoes: kIsWeb || defaultTargetPlatform == TargetPlatform.android
+          ? CriacoesPendentes(
+              projeto: auth.app.options.projectId,
+              uid: uid,
+              armazenamento: armazenamentoCriacoes(),
+              verificar: (pendencia) => consultarCriacaoNoFirestore(
+                FirebaseFirestore.instance,
+                pendencia,
+              ),
+              sessaoAtiva: () => auth.currentUser?.uid == uid,
+            )
+          : null,
+    ),
   );
 }
 

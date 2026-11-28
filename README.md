@@ -118,6 +118,13 @@ flutter analyze
 flutter test
 ```
 
+Depois da suíte das regras, compile e execute a integração com o SDK real no Chrome. O script confere o mesmo SHA-256 e abre duas abas de uma mesma origem em um perfil isolado. Em ambientes com outro caminho para o Chrome, defina `CHROME_PATH`.
+
+```sh
+flutter build web --release --no-web-resources-cdn --target integration_test/concorrencia_web.dart --output build/teste/web-concorrencia
+npx --yes firebase-tools@14.27.0 emulators:exec --only "auth,firestore" --project demo-jl-serralheria "node scripts/test-concorrencia-web.mjs build/teste/candidato.rules build/teste/web-concorrencia"
+```
+
 O projeto utiliza Firebase e Cloud Firestore como persistência principal dos dados.
 
 Antes de executar o aplicativo, confirme se os arquivos de configuração do Firebase estão corretamente presentes no projeto, como:
@@ -265,7 +272,17 @@ python scripts/check-pdf-fixtures.py build/pdf-qa/samples
 
 ### Gravações pendentes nos cadastros
 
-O formulário mantém os campos preenchidos enquanto aguarda o resultado. Após oito segundos, **Sair e aguardar** fecha o diálogo e deixa a operação em andamento. O SDK do Firestore pode sincronizar uma gravação pendente ao recuperar a conexão. Enquanto a operação estiver pendente na mesma sessão do aplicativo, o cadastro impede reenviar o mesmo registro ou iniciar outra criação da mesma categoria. Depois de reiniciar o aplicativo, confira a lista antes de cadastrar novamente, pois o bloqueio de interface é mantido em memória.
+Os formulários mantêm os campos preenchidos enquanto aguardam uma confirmação. Nos cadastros, **Sair e aguardar** pode fechar o diálogo com a gravação em andamento. Se a confirmação demorar, o aplicativo informa que o resultado ainda é desconhecido. Gravações transacionais precisam de conexão. A interface atualiza os dados após confirmação do servidor.
+
+Cada criação recebe um ID que vale para todas as suas tentativas. Antes de chamar o Firestore, cada tentativa grava uma chave imutável própria contendo apenas identificadores técnicos, o tipo e a identidade da criação, separados por projeto Firebase e usuário. Consultas com resultado incerto deixam essas chaves intactas. Um desfecho confirmado no servidor permite limpar os marcadores da mesma identidade. Uma rejeição restrita ao envio atual limpa apenas a chave desse envio.
+
+A identidade da criação usa SHA-256 sobre uma representação versionada e determinística do conteúdo original, do ID e do tipo. A revisão inclui o ID do predecessor e conserva a data escolhida no primeiro envio. Edições posteriores preservam a identidade inicial. As regras verificam o formato e a imutabilidade do campo. O hash é uma impressão digital, sem garantia de sigilo para dados previsíveis. Registros legados continuam legíveis e editáveis, mas uma criação com identidade ausente exige conferência em caso de reenvio.
+
+**Gravações pendentes** consulta o servidor ao iniciar a sessão autorizada e após a reconexão. A consulta distingue documento existente, documento excluído após a criação e conflito de identidade. Quando o servidor ainda não tem o registro, a pendência continua disponível. Os campos do formulário ficam em memória, permitindo o mesmo reenvio enquanto o formulário está aberto. A reinstalação e a limpeza do armazenamento podem remover a lista de pendências. Formulários iniciados independentemente em outro dispositivo recebem IDs próprios.
+
+Uma edição usa a versão técnica capturada ao abrir o formulário. Se o servidor indicar conflito, o editor de orçamento mantém o texto digitado e solicita conferência da versão atual antes de liberar outra tentativa. A versão técnica é independente da revisão comercial. Registros antigos começam na versão técnica zero e recebem o campo ao gravar. Excluir um rascunho remove o conteúdo da proposta e deixa um recibo técnico mínimo no mesmo ID para impedir que uma tentativa atrasada o recrie. O aplicativo omite o recibo das listas e detalhes.
+
+As transações acrescentam uma leitura pontual por criação ou edição de cadastro. A criação de orçamento lê também o cliente, e uma revisão lê o documento anterior. Consultar pendências acrescenta uma leitura por ID consultado. A gravação de uma revisão continua usando duas escritas. O recibo de rascunho conta como documento armazenado e pode ser lido nas consultas da coleção.
 
 ### Histórico, revisões e arquivamento
 
@@ -277,7 +294,7 @@ Rascunhos com snapshot podem ser editados no mesmo documento. Ao salvar alteraç
 
 Orçamentos antigos sem snapshot são tratados como versões potencialmente emitidas, inclusive quando estão em aberto. A tela e o PDF informam que os dados originais do cliente não foram registrados. Datas ausentes ou ilegíveis também aparecem como não registradas. A primeira revisão criada a partir de um legado pode usar o cadastro disponível no momento da edição. O documento anterior continua sem snapshot.
 
-Clientes podem ser arquivados e reativados na tela de cadastro. O orçamento mantém o vínculo, e clientes arquivados deixam de aparecer nas opções de novas propostas. Produtos e serviços desativados continuam no catálogo e nos itens históricos.
+Clientes podem ser arquivados e reativados na tela de cadastro. O Firestore confirma se o cliente está ativo para novas propostas e trocas de cliente. Quando um novo snapshot é necessário, o contato conferido deve corresponder ao contato atual do servidor. O orçamento mantém seu vínculo e snapshot histórico ao editar ou revisar uma proposta para o mesmo cliente arquivado. Produtos e serviços desativados continuam no catálogo e nos itens históricos.
 
 ### Política financeira
 

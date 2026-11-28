@@ -4,6 +4,7 @@ import 'campo_monetario.dart';
 
 class Produto {
   final String? id;
+  final int versaoEdicao;
   final String nome;
   final String? codigo;
   final String categoria;
@@ -15,6 +16,7 @@ class Produto {
 
   Produto({
     this.id,
+    this.versaoEdicao = 0,
     required this.nome,
     this.codigo,
     required this.categoria,
@@ -41,6 +43,7 @@ class Produto {
 
   Produto.fromMap(String documentId, Map<String, dynamic> map)
     : id = documentId,
+      versaoEdicao = (map['versao_edicao'] as int?) ?? 0,
       nome = _stringValue(map['nome'], fallback: 'Produto sem nome'),
       codigo = _optionalString(map['codigo']),
       categoria = _stringValue(map['categoria'], fallback: 'Avulso'),

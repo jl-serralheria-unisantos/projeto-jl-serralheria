@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projeto_jl_serralheria/app_state.dart';
 import 'package:projeto_jl_serralheria/data/models/cliente_model.dart';
+import 'package:projeto_jl_serralheria/data/operacoes/criacoes_pendentes.dart';
 import 'package:projeto_jl_serralheria/features/clientes/pages/clientes_list_page.dart';
 
 class _Estado extends ChangeNotifier implements AppState {
@@ -13,7 +14,10 @@ class _Estado extends ChangeNotifier implements AppState {
   Completer<void>? espera;
 
   @override
-  Future<String> salvarCliente(Cliente cliente) async {
+  Future<String> salvarCliente(
+    Cliente cliente, {
+    TentativaCriacao? tentativa,
+  }) async {
     gravacoes.add(cliente);
     await espera?.future;
     const id = 'cliente-teste';

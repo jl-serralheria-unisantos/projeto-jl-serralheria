@@ -11,6 +11,7 @@ import 'package:projeto_jl_serralheria/data/models/orcamento_model.dart';
 import 'package:projeto_jl_serralheria/data/models/produto_model.dart';
 import 'package:projeto_jl_serralheria/data/models/servico_model.dart';
 import 'package:projeto_jl_serralheria/data/repositories/cliente_repository.dart';
+import 'package:projeto_jl_serralheria/data/repositories/gravacoes_firestore.dart';
 import 'package:projeto_jl_serralheria/data/repositories/orcamento_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/produto_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/servico_repository.dart';
@@ -62,8 +63,11 @@ class _Clientes extends Fake implements ClienteRepository {
       registros[cliente.id]!.addAll(cliente.toFirestore()..remove('arquivado'));
 
   @override
-  Future<void> definirArquivamento(String id, bool arquivado) async =>
-      registros[id]!['arquivado'] = arquivado;
+  Future<void> definirArquivamento(
+    String id,
+    bool arquivado, {
+    int versao = 0,
+  }) async => registros[id]!['arquivado'] = arquivado;
 }
 
 class _Produtos extends Fake implements ProdutoRepository {
@@ -76,7 +80,7 @@ class _Produtos extends Fake implements ProdutoRepository {
   Future<void> atualizar(Produto produto) async => registro = produto;
 
   @override
-  Future<void> desativar(String id) async {
+  Future<void> desativar(String id, {int versao = 0}) async {
     registro = Produto.fromMap(id, {...registro.toFirestore(), 'ativo': false});
   }
 }
@@ -115,17 +119,33 @@ class _Orcamentos extends Fake implements OrcamentoRepository {
   ];
 
   @override
-  Future<String> inserir(Orcamento orcamento) async {
-    final id = 'orcamento-${registros.length + 1}';
-    registros[id] = orcamento.toFirestore();
-    return id;
+  Future<CriacaoConfirmada> inserir(
+    Orcamento orcamento, {
+    String? operacaoId,
+  }) async {
+    final id = operacaoId ?? 'orcamento-${registros.length + 1}';
+    if (registros.containsKey(id)) {
+      return CriacaoConfirmada(id, jaConcluida: true);
+    }
+    registros[id] = {...orcamento.toFirestore(), 'versao_edicao': 1};
+    return CriacaoConfirmada(id);
   }
 
   @override
   Future<void> atualizar(Orcamento orcamento) async {
-    registros[orcamento.id!] = orcamento.toFirestore(
-      preservarTotalOriginal: true,
-    );
+    final registro = registros[orcamento.id!]!;
+    final atual = Orcamento.fromMap(orcamento.id!, registro);
+    if (atual.versaoEdicao != orcamento.versaoEdicao) {
+      throw const GravacaoRejeitada(MotivoGravacao.conflito);
+    }
+    if (atual.conteudoProtegido && atual.mesmaEdicao(orcamento)) return;
+    registro.addAll({
+      ...orcamento.toFirestore(preservarTotalOriginal: true),
+      'versao_edicao': atual.versaoEdicao + 1,
+    });
+    if (orcamento.observacoesParaCliente.isEmpty) {
+      registro.remove('observacoes_para_cliente');
+    }
   }
 
   @override
@@ -145,8 +165,14 @@ class _Orcamentos extends Fake implements OrcamentoRepository {
       return EmissaoAutorizada(atual);
     }
     marcacoes++;
-    final emitido = atual.copyWith(emitidoEm: instante);
-    registros[id]!.addAll(emitido.toFirestore(preservarTotalOriginal: true));
+    final emitido = atual.copyWith(
+      emitidoEm: instante,
+      versaoEdicao: atual.versaoEdicao + 1,
+    );
+    registros[id]!.addAll({
+      ...emitido.toFirestore(preservarTotalOriginal: true),
+      'versao_edicao': emitido.versaoEdicao,
+    });
     return EmissaoAutorizada(emitido);
   }
 
@@ -160,10 +186,19 @@ class _Orcamentos extends Fake implements OrcamentoRepository {
   }
 
   @override
-  Future<Orcamento> inserirRevisao(String anteriorId, Orcamento revisao) async {
-    final id = await inserir(revisao);
-    registros[anteriorId]!['substituido_por_id'] = id;
-    return revisao.copyWith(id: id);
+  Future<CriacaoConfirmada> inserirRevisao(
+    Orcamento anterior,
+    Orcamento revisao, {
+    String? operacaoId,
+  }) async {
+    final resultado = await inserir(revisao, operacaoId: operacaoId);
+    if (!resultado.jaConcluida) {
+      registros[anterior.id]!.addAll({
+        'substituido_por_id': resultado.id,
+        'versao_edicao': anterior.versaoEdicao + 1,
+      });
+    }
+    return resultado;
   }
 }
 
@@ -600,8 +635,79 @@ void main() {
     expect(banco.orcamentos.registros[id], {
       ...dadosOriginais,
       'substituido_por_id': novaId,
+      'versao_edicao': antiga.versaoEdicao,
     });
   });
+
+  testWidgets('AppState atualizado não troca a base de um formulário aberto', (
+    tester,
+  ) async {
+    final banco = _Banco();
+    final estado = banco.estado;
+    await estado.carregarTudo();
+    final id = await banco.criar();
+    await tester.binding.setSurfaceSize(const Size(1200, 1150));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      AppStateScope(
+        state: estado,
+        child: MaterialApp(home: OrcamentoFormPage(orcamentoId: id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final notas = find.widgetWithText(
+      TextFormField,
+      'Nota privada do orçamento',
+    );
+    expect(notas, findsOneWidget);
+    await tester.enterText(notas, 'Texto preservado no formulário');
+    await banco.editar(id);
+    await tester.pumpAndSettle();
+    final salvar = find.text('Salvar alterações');
+    await tester.ensureVisible(salvar);
+    await tester.tap(salvar);
+    await tester.pumpAndSettle();
+    expect(find.text('Recarregar para conferência'), findsOneWidget);
+    expect(find.text('Texto preservado no formulário'), findsOneWidget);
+    expect(estado.orcamentoPorId(id)!.observacoes, 'Nota privada atualizada');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Recarregar para conferência'));
+    await tester.tap(find.text('Recarregar para conferência'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confira os dados do servidor'), findsOneWidget);
+    await tester.tap(find.text('Usar dados conferidos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Texto preservado no formulário'), findsOneWidget);
+    expect(estado.orcamentoPorId(id)!.observacoes, 'Nota privada atualizada');
+  });
+
+  test(
+    'salvar versão protegida sem alteração mantém a revisão e versão',
+    () async {
+      final banco = _Banco();
+      final estado = banco.estado;
+      await estado.carregarTudo();
+      final id = await banco.criar();
+      await estado.registrarEmissaoOrcamento(estado.orcamentoPorId(id)!);
+      final anterior = estado.orcamentoPorId(id)!;
+      final salvo = await estado.atualizarOrcamento(
+        id: id,
+        clienteId: anterior.clienteId,
+        itens: [_item],
+        desconto: anterior.desconto,
+        validadeDias: anterior.validadeDias,
+        observacoes: anterior.observacoes,
+        base: anterior,
+      );
+      expect(salvo, id);
+      expect(banco.orcamentos.registros, hasLength(1));
+      expect(
+        banco.orcamentos.registros[id]!['versao_edicao'],
+        anterior.versaoEdicao,
+      );
+    },
+  );
 
   testWidgets('histórico de cliente arquivado abre a revisão anterior', (
     tester,

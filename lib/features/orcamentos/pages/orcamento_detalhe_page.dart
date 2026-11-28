@@ -27,6 +27,9 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
   late AppState _state;
   bool _emitindoPdf = false;
   bool _recarregamentoPdfPendente = false;
+  bool _alterandoStatus = false;
+  bool _excluindo = false;
+  int _tentativasStatus = 0;
 
   @override
   void didChangeDependencies() {
@@ -52,7 +55,8 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
         final clienteArquivado =
             _state.clientePorId(orcamento.clienteId)?.arquivado ?? false;
         final cadeiaInconsistente = _state.cadeiaInconsistente(orcamento);
-        final acoesPdfBloqueadas = _emitindoPdf || _recarregamentoPdfPendente;
+        final ocupado = _emitindoPdf || _alterandoStatus || _excluindo;
+        final acoesPdfBloqueadas = ocupado || _recarregamentoPdfPendente;
         final theme = Theme.of(context);
 
         return Scaffold(
@@ -67,7 +71,7 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                 onPressed:
                     orcamento.id == null ||
                         !orcamento.vigente ||
-                        _emitindoPdf ||
+                        ocupado ||
                         cadeiaInconsistente
                     ? null
                     : () => _editarOrcamento(context, orcamento.id!),
@@ -76,9 +80,9 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                 IconButton(
                   tooltip: 'Excluir orçamento',
                   icon: const Icon(Icons.delete_outline),
-                  onPressed: _emitindoPdf
+                  onPressed: ocupado
                       ? null
-                      : () => _confirmarExclusao(context, orcamento.id),
+                      : () => _confirmarExclusao(context, orcamento),
                 ),
             ],
           ),
@@ -104,7 +108,14 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                               final statusBox = _StatusResumo(
                                 orcamento: orcamento,
                                 cadeiaInconsistente: cadeiaInconsistente,
-                                state: _state,
+                                tentativasStatus: _tentativasStatus,
+                                onStatus:
+                                    ocupado ||
+                                        !orcamento.vigente ||
+                                        cadeiaInconsistente
+                                    ? null
+                                    : (status) =>
+                                          _atualizarStatus(orcamento, status),
                                 onVisualizarPdf: acoesPdfBloqueadas
                                     ? null
                                     : () => _executarAcaoPdf(
@@ -148,7 +159,7 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                       ),
                       if (_recarregamentoPdfPendente)
                         TextButton(
-                          onPressed: _emitindoPdf ? null : _tentarRecarregarPdf,
+                          onPressed: ocupado ? null : _tentarRecarregarPdf,
                           child: const Text('Recarregar orçamento'),
                         ),
                       if (orcamento.revisaoAnteriorId != null ||
@@ -336,6 +347,36 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
     );
   }
 
+  Future<void> _atualizarStatus(Orcamento orcamento, String? status) async {
+    final id = orcamento.id;
+    if (id == null ||
+        status == null ||
+        _alterandoStatus ||
+        _emitindoPdf ||
+        _excluindo) {
+      return;
+    }
+    setState(() {
+      _tentativasStatus++;
+      _alterandoStatus = true;
+    });
+    try {
+      await _state.atualizarStatusOrcamento(
+        id,
+        status,
+        versao: orcamento.versaoEdicao,
+      );
+    } catch (erro) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao atualizar status: $erro')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _alterandoStatus = false);
+    }
+  }
+
   Future<void> _executarAcaoPdf(
     Orcamento orcamento,
     Future<void> Function(Orcamento) acao,
@@ -405,7 +446,8 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
       ..showSnackBar(SnackBar(content: Text(mensagem)));
   }
 
-  Future<void> _confirmarExclusao(BuildContext context, String? id) async {
+  Future<void> _confirmarExclusao(BuildContext context, Orcamento base) async {
+    final id = base.id;
     if (id == null) return;
     final state = _state;
     final confirmado = await showDialog<bool>(
@@ -428,9 +470,14 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
       },
     );
 
-    if (confirmado ?? false) {
+    if (confirmado == true &&
+        mounted &&
+        !_excluindo &&
+        !_alterandoStatus &&
+        !_emitindoPdf) {
+      setState(() => _excluindo = true);
       try {
-        await state.excluirOrcamento(id);
+        await state.excluirOrcamento(id, base: base);
         if (!context.mounted) return;
         Navigator.of(context).pop();
       } catch (e) {
@@ -438,6 +485,8 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Erro ao excluir orçamento: $e')),
         );
+      } finally {
+        if (mounted) setState(() => _excluindo = false);
       }
     }
   }
@@ -492,14 +541,16 @@ class _StatusResumo extends StatelessWidget {
   const _StatusResumo({
     required this.orcamento,
     required this.cadeiaInconsistente,
-    required this.state,
+    required this.tentativasStatus,
+    required this.onStatus,
     required this.onVisualizarPdf,
     required this.onCompartilharPdf,
   });
 
   final Orcamento orcamento;
   final bool cadeiaInconsistente;
-  final AppState state;
+  final int tentativasStatus;
+  final ValueChanged<String?>? onStatus;
   final VoidCallback? onVisualizarPdf;
   final VoidCallback? onCompartilharPdf;
 
@@ -509,7 +560,7 @@ class _StatusResumo extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButtonFormField<String>(
-          key: ValueKey(orcamento.status),
+          key: ValueKey((orcamento.status, tentativasStatus)),
           initialValue: orcamento.status,
           decoration: const InputDecoration(labelText: 'Status'),
           items: const [
@@ -518,20 +569,7 @@ class _StatusResumo extends StatelessWidget {
             DropdownMenuItem(value: 'aprovado', child: Text('Aprovado')),
             DropdownMenuItem(value: 'recusado', child: Text('Recusado')),
           ],
-          onChanged: !orcamento.vigente || cadeiaInconsistente
-              ? null
-              : (value) async {
-                  final id = orcamento.id;
-                  if (value == null || id == null) return;
-                  try {
-                    await state.atualizarStatusOrcamento(id, value);
-                  } catch (e) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Erro ao atualizar status: $e')),
-                    );
-                  }
-                },
+          onChanged: onStatus,
         ),
         const SizedBox(height: 12),
         _InfoChip(

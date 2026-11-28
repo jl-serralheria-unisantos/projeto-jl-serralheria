@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_state.dart';
+import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
 import '../../../data/models/servico_model.dart';
 import '../../../shared/calculo_orcamento.dart';
@@ -179,6 +180,7 @@ class _ServicosListPageState extends State<ServicosListPage> {
       text: servico?.observacoes ?? '',
     );
     var ativo = servico?.ativo ?? true;
+    final tentativa = TentativaCriacao();
     try {
       await abrirDialogoCadastro(
         context: context,
@@ -276,13 +278,14 @@ class _ServicosListPageState extends State<ServicosListPage> {
           if (valorBase == null) return;
           final novoServico = Servico(
             id: servico?.id,
+            versaoEdicao: servico?.versaoEdicao ?? 0,
             nome: nomeController.text.trim(),
             unidade: unidadeController.text.trim(),
             valorBase: valorBase,
             observacoes: observacoesController.text.trim(),
             ativo: ativo,
           );
-          await state.salvarServico(novoServico);
+          await state.salvarServico(novoServico, tentativa: tentativa);
         },
       );
     } finally {
@@ -322,7 +325,7 @@ class _ServicosListPageState extends State<ServicosListPage> {
     );
     if (confirmado ?? false) {
       try {
-        await state.desativarServico(id);
+        await state.desativarServico(id, base: servico);
       } catch (e) {
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(

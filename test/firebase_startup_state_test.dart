@@ -10,6 +10,7 @@ import 'package:projeto_jl_serralheria/data/models/produto_model.dart';
 import 'package:projeto_jl_serralheria/data/models/servico_model.dart';
 import 'package:projeto_jl_serralheria/data/models/orcamento_model.dart';
 import 'package:projeto_jl_serralheria/data/repositories/cliente_repository.dart';
+import 'package:projeto_jl_serralheria/data/repositories/gravacoes_firestore.dart';
 import 'package:projeto_jl_serralheria/data/repositories/produto_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/servico_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/orcamento_repository.dart';
@@ -20,7 +21,21 @@ class _Clientes extends Fake implements ClienteRepository {
   @override
   Future<List<Cliente>> listarTodos() => leitura.future;
   @override
-  Future<String> inserir(Cliente cliente) => gravacao.future;
+  Future<CriacaoConfirmada> inserir(
+    Cliente cliente, {
+    String? operacaoId,
+  }) async => CriacaoConfirmada(await gravacao.future);
+}
+
+class _ClientesRecarga extends _Clientes {
+  final cargas = <Completer<List<Cliente>>>[];
+
+  @override
+  Future<List<Cliente>> listarTodos() {
+    final carga = Completer<List<Cliente>>();
+    cargas.add(carga);
+    return carga.future;
+  }
 }
 
 class _Produtos extends Fake implements ProdutoRepository {
@@ -90,6 +105,30 @@ void main() {
       expect(state.erroCarregamento, isNull);
     },
   );
+
+  test('recarga mais antiga não substitui a resposta mais recente', () async {
+    final repo = _ClientesRecarga();
+    final state = _banco(repo);
+    repo.cargas.first.complete([]);
+    final antiga = state.carregarTudo();
+    final atual = state.carregarTudo();
+    repo.cargas[2].complete([
+      Cliente(id: 'x', nome: 'Versão 2', telefone: '', versaoEdicao: 2),
+    ]);
+    await atual;
+    repo.cargas[1].complete([
+      Cliente(id: 'x', nome: 'Versão 1', telefone: '', versaoEdicao: 1),
+    ]);
+    await antiga;
+    expect(state.clientes.single.nome, 'Versão 2');
+    final cacheAtrasado = state.carregarTudo();
+    repo.cargas[3].complete([
+      Cliente(id: 'x', nome: 'Versão 1', telefone: '', versaoEdicao: 1),
+    ]);
+    await cacheAtrasado;
+    expect(state.clientes.single.nome, 'Versão 2');
+    state.dispose();
+  });
 
   for (final entry in {
     'unavailable': 'Conexão indisponível',

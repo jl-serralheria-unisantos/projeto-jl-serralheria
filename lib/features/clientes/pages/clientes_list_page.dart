@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_state.dart';
+import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
 import '../../../data/models/cliente_model.dart';
 
@@ -191,6 +192,7 @@ class _ClientesListPageState extends State<ClientesListPage> {
     final observacoesController = TextEditingController(
       text: cliente?.observacoes ?? '',
     );
+    final tentativa = TentativaCriacao();
     try {
       await abrirDialogoCadastro(
         context: context,
@@ -250,13 +252,14 @@ class _ClientesListPageState extends State<ClientesListPage> {
         gravar: () async {
           final novoCliente = Cliente(
             id: cliente?.id,
+            versaoEdicao: cliente?.versaoEdicao ?? 0,
             nome: nomeController.text.trim(),
             telefone: telefoneController.text.trim(),
             endereco: enderecoController.text.trim(),
             observacoes: observacoesController.text.trim(),
             arquivado: cliente?.arquivado ?? false,
           );
-          await state.salvarCliente(novoCliente);
+          await state.salvarCliente(novoCliente, tentativa: tentativa);
         },
       );
     } finally {
@@ -300,7 +303,11 @@ class _ClientesListPageState extends State<ClientesListPage> {
 
     if (confirmado ?? false) {
       try {
-        await state.definirArquivamentoCliente(cliente.id!, arquivar);
+        await state.definirArquivamentoCliente(
+          cliente.id!,
+          arquivar,
+          base: cliente,
+        );
       } catch (e) {
         if (!context.mounted) return;
         final messenger = ScaffoldMessenger.of(context);

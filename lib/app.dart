@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
+import 'data/operacoes/criacoes_pendentes.dart';
 import 'features/auth/owner_session.dart';
 import 'features/clientes/pages/clientes_list_page.dart';
 import 'features/orcamentos/pages/orcamento_form_page.dart';
@@ -10,16 +11,17 @@ import 'features/servicos/pages/servicos_list_page.dart';
 import 'shared/formatters.dart';
 
 class SerralheriaApp extends StatefulWidget {
-  const SerralheriaApp({super.key, required this.onSignOut});
+  const SerralheriaApp({super.key, required this.onSignOut, this.criacoes});
 
   final Future<void> Function() onSignOut;
+  final CriacoesPendentes? criacoes;
 
   @override
   State<SerralheriaApp> createState() => _SerralheriaAppState();
 }
 
 class _SerralheriaAppState extends State<SerralheriaApp> {
-  late final AppState _state = AppState();
+  late final AppState _state = AppState(criacoes: widget.criacoes);
 
   @override
   void dispose() {
@@ -262,6 +264,10 @@ class _HomePageState extends State<HomePage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _HeaderPanel(resumo: resumo),
+                          if (state.pendenciasCriacao.isNotEmpty ||
+                              state.avisosPendencias.isNotEmpty ||
+                              state.erroPendencias != null)
+                            _PainelPendencias(state: state),
                           const SizedBox(height: 20),
                           GridView.count(
                             crossAxisCount: useFourColumnCards ? 4 : 2,
@@ -424,6 +430,80 @@ class _HomePageState extends State<HomePage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _PainelPendencias extends StatefulWidget {
+  const _PainelPendencias({required this.state});
+  final AppState state;
+
+  @override
+  State<_PainelPendencias> createState() => _PainelPendenciasState();
+}
+
+class _PainelPendenciasState extends State<_PainelPendencias> {
+  String? _consultando;
+
+  Future<void> _consultar(CriacaoPendente pendencia) async {
+    if (_consultando != null) return;
+    setState(() => _consultando = pendencia.id);
+    try {
+      final estado = await widget.state.consultarPendencia(pendencia);
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(estado.rotulo)));
+    } catch (erro) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível consultar a operação. $erro')),
+      );
+    } finally {
+      if (mounted) setState(() => _consultando = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ListTile(title: Text('Gravações pendentes')),
+          for (final aviso in widget.state.avisosPendencias)
+            ListTile(
+              title: Text('${aviso.tipo.rotulo} • ${aviso.id.substring(0, 6)}'),
+              subtitle: Text(aviso.estado.rotulo),
+            ),
+          if (widget.state.avisosPendencias.isNotEmpty)
+            TextButton(
+              onPressed: widget.state.dispensarAvisosPendencias,
+              child: const Text('Dispensar avisos'),
+            ),
+          if (widget.state.erroPendencias case final erro?)
+            ListTile(
+              subtitle: Text(erro),
+              trailing: TextButton(
+                onPressed: widget.state.verificarPendencias,
+                child: const Text('Tentar novamente'),
+              ),
+            ),
+          for (final pendencia in widget.state.pendenciasCriacao)
+            ListTile(
+              title: Text(
+                '${pendencia.tipo.rotulo} • ${pendencia.id.substring(0, 6)}',
+              ),
+              subtitle: Text(pendencia.estado.rotulo),
+              trailing: TextButton(
+                onPressed: _consultando == null
+                    ? () => _consultar(pendencia)
+                    : null,
+                child: const Text('Consultar'),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
