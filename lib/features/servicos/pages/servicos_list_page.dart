@@ -127,11 +127,11 @@ class _ServicosListPageState extends State<ServicosListPage> {
                                       if (value == 'edit') {
                                         _abrirFormulario(context, servico);
                                       }
-                                      if (value == 'delete') {
-                                        _confirmarExclusao(context, servico);
+                                      if (value == 'disable') {
+                                        _confirmarDesativacao(context, servico);
                                       }
                                     },
-                                    itemBuilder: (context) => const [
+                                    itemBuilder: (context) => [
                                       PopupMenuItem(
                                         value: 'edit',
                                         child: ListTile(
@@ -140,10 +140,11 @@ class _ServicosListPageState extends State<ServicosListPage> {
                                         ),
                                       ),
                                       PopupMenuItem(
-                                        value: 'delete',
+                                        value: 'disable',
+                                        enabled: servico.ativo,
                                         child: ListTile(
-                                          leading: Icon(Icons.delete_outline),
-                                          title: Text('Excluir'),
+                                          leading: Icon(Icons.archive_outlined),
+                                          title: Text('Desativar'),
                                         ),
                                       ),
                                     ],
@@ -292,15 +293,20 @@ class _ServicosListPageState extends State<ServicosListPage> {
     }
   }
 
-  Future<void> _confirmarExclusao(BuildContext context, Servico servico) async {
+  Future<void> _confirmarDesativacao(
+    BuildContext context,
+    Servico servico,
+  ) async {
     final state = _state;
     final id = servico.id!;
     final confirmado = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Excluir serviço'),
-          content: Text('Remover ${servico.nome}?'),
+          title: const Text('Desativar serviço'),
+          content: Text(
+            '${servico.nome} sairá das opções de novos itens. Os orçamentos existentes serão preservados.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -308,7 +314,7 @@ class _ServicosListPageState extends State<ServicosListPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Excluir'),
+              child: const Text('Desativar'),
             ),
           ],
         );
@@ -316,12 +322,12 @@ class _ServicosListPageState extends State<ServicosListPage> {
     );
     if (confirmado ?? false) {
       try {
-        await state.excluirServico(id);
+        await state.desativarServico(id);
       } catch (e) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Erro ao excluir servico: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao desativar serviço: $e')),
+        );
       }
     }
   }

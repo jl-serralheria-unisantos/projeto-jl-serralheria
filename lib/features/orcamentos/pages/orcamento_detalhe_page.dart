@@ -3,22 +3,30 @@ import 'package:flutter/material.dart';
 import '../../../app_state.dart';
 import '../../../data/models/cliente_model.dart';
 import '../../../data/models/orcamento_model.dart';
+import '../../../data/repositories/orcamento_repository.dart';
+import '../../../shared/firebase_failure.dart';
 import '../../../shared/formatters.dart';
 import '../../pdf/services/pdf_service.dart';
 import 'orcamento_form_page.dart';
 
 class OrcamentoDetalhePage extends StatefulWidget {
-  const OrcamentoDetalhePage({super.key, required this.orcamentoId});
+  const OrcamentoDetalhePage({
+    super.key,
+    required this.orcamentoId,
+    this.pdfService = const PdfService(),
+  });
 
   final String orcamentoId;
+  final PdfService pdfService;
 
   @override
   State<OrcamentoDetalhePage> createState() => _OrcamentoDetalhePageState();
 }
 
 class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
-  final _pdfService = const PdfService();
   late AppState _state;
+  bool _emitindoPdf = false;
+  bool _recarregamentoPdfPendente = false;
 
   @override
   void didChangeDependencies() {
@@ -40,7 +48,11 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
           );
         }
 
-        final cliente = _state.clientePorId(orcamento.clienteId);
+        final cliente = orcamento.clienteSnapshot;
+        final clienteArquivado =
+            _state.clientePorId(orcamento.clienteId)?.arquivado ?? false;
+        final cadeiaInconsistente = _state.cadeiaInconsistente(orcamento);
+        final acoesPdfBloqueadas = _emitindoPdf || _recarregamentoPdfPendente;
         final theme = Theme.of(context);
 
         return Scaffold(
@@ -48,17 +60,26 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
             title: Text(_tituloOrcamento(cliente, orcamento)),
             actions: [
               IconButton(
-                tooltip: 'Editar orçamento',
+                tooltip: orcamento.conteudoProtegido
+                    ? 'Criar revisão'
+                    : 'Editar orçamento',
                 icon: const Icon(Icons.edit_outlined),
-                onPressed: orcamento.id == null
+                onPressed:
+                    orcamento.id == null ||
+                        !orcamento.vigente ||
+                        _emitindoPdf ||
+                        cadeiaInconsistente
                     ? null
                     : () => _editarOrcamento(context, orcamento.id!),
               ),
-              IconButton(
-                tooltip: 'Excluir orçamento',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => _confirmarExclusao(context, orcamento.id),
-              ),
+              if (orcamento.podeExcluir && !cadeiaInconsistente)
+                IconButton(
+                  tooltip: 'Excluir orçamento',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: _emitindoPdf
+                      ? null
+                      : () => _confirmarExclusao(context, orcamento.id),
+                ),
             ],
           ),
           body: SafeArea(
@@ -78,17 +99,30 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                               final isWide = constraints.maxWidth >= 760;
                               final clienteBox = _ClienteResumo(
                                 cliente: cliente,
+                                arquivado: clienteArquivado,
                               );
                               final statusBox = _StatusResumo(
                                 orcamento: orcamento,
+                                cadeiaInconsistente: cadeiaInconsistente,
                                 state: _state,
-                                onVisualizarPdf: () =>
-                                    _visualizarPdf(context, orcamento, cliente),
-                                onCompartilharPdf: () => _compartilharPdf(
-                                  context,
-                                  orcamento,
-                                  cliente,
-                                ),
+                                onVisualizarPdf: acoesPdfBloqueadas
+                                    ? null
+                                    : () => _executarAcaoPdf(
+                                        orcamento,
+                                        (versao) => widget.pdfService
+                                            .visualizarOrcamento(
+                                              orcamento: versao,
+                                            ),
+                                      ),
+                                onCompartilharPdf: acoesPdfBloqueadas
+                                    ? null
+                                    : () => _executarAcaoPdf(
+                                        orcamento,
+                                        (versao) => widget.pdfService
+                                            .compartilharOrcamento(
+                                              orcamento: versao,
+                                            ),
+                                      ),
                               );
                               if (isWide) {
                                 return Row(
@@ -112,6 +146,28 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                           ),
                         ),
                       ),
+                      if (_recarregamentoPdfPendente)
+                        TextButton(
+                          onPressed: _emitindoPdf ? null : _tentarRecarregarPdf,
+                          child: const Text('Recarregar orçamento'),
+                        ),
+                      if (orcamento.revisaoAnteriorId != null ||
+                          !orcamento.vigente)
+                        Wrap(
+                          spacing: 12,
+                          children: [
+                            if (orcamento.revisaoAnteriorId case final id?)
+                              TextButton(
+                                onPressed: () => _abrirRevisao(context, id),
+                                child: const Text('Ver revisão anterior'),
+                              ),
+                            if (orcamento.substituidoPorId case final id?)
+                              TextButton(
+                                onPressed: () => _abrirRevisao(context, id),
+                                child: const Text('Ver próxima revisão'),
+                              ),
+                          ],
+                        ),
                       const SizedBox(height: 16),
                       Text(
                         'Itens',
@@ -274,49 +330,79 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
     );
   }
 
-  Future<void> _visualizarPdf(
-    BuildContext context,
-    Orcamento orcamento,
-    Cliente? cliente,
-  ) async {
-    await _executarAcaoPdf(
-      context,
-      () => _pdfService.visualizarOrcamento(
-        orcamento: orcamento,
-        cliente: cliente,
-      ),
-    );
-  }
-
-  Future<void> _compartilharPdf(
-    BuildContext context,
-    Orcamento orcamento,
-    Cliente? cliente,
-  ) async {
-    await _executarAcaoPdf(
-      context,
-      () => _pdfService.compartilharOrcamento(
-        orcamento: orcamento,
-        cliente: cliente,
-      ),
+  void _abrirRevisao(BuildContext context, String id) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => OrcamentoDetalhePage(orcamentoId: id)),
     );
   }
 
   Future<void> _executarAcaoPdf(
-    BuildContext context,
-    Future<void> Function() acao,
+    Orcamento orcamento,
+    Future<void> Function(Orcamento) acao,
   ) async {
-    try {
-      await acao();
-    } catch (e) {
-      if (!context.mounted) return;
-      final mensagem = e is PdfOrcamentoException
-          ? e.message
-          : 'Não foi possível gerar o PDF. Confira os textos do orçamento e o formato de página.';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(mensagem)));
+    if (_emitindoPdf || _recarregamentoPdfPendente || orcamento.id == null) {
+      return;
     }
+    setState(() => _emitindoPdf = true);
+    try {
+      widget.pdfService.validarOrcamento(orcamento);
+      final resultado = await _state.registrarEmissaoOrcamento(orcamento);
+      if (!mounted) return;
+      switch (resultado) {
+        case EmissaoAutorizada(:final orcamento):
+          await acao(orcamento);
+        case EmissaoDivergente():
+          setState(() => _recarregamentoPdfPendente = true);
+          await _recarregarParaPdf();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final mensagem = switch (e) {
+        PdfOrcamentoException(:final message) => message,
+        OrcamentoConflito(:final mensagem) => mensagem,
+        FirebaseFailure(:final message) =>
+          'Falha ao registrar a emissão. $message',
+        _ =>
+          'Não foi possível gerar o PDF. Confira os textos do orçamento e o formato de página.',
+      };
+      _avisarPdf(mensagem);
+    } finally {
+      if (mounted) setState(() => _emitindoPdf = false);
+    }
+  }
+
+  Future<void> _tentarRecarregarPdf() async {
+    if (_emitindoPdf || !_recarregamentoPdfPendente) return;
+    setState(() => _emitindoPdf = true);
+    try {
+      await _recarregarParaPdf();
+    } finally {
+      if (mounted) setState(() => _emitindoPdf = false);
+    }
+  }
+
+  Future<void> _recarregarParaPdf() async {
+    try {
+      await _state.recarregarOrcamentoParaEmissao(widget.orcamentoId);
+      if (!mounted) return;
+      setState(() => _recarregamentoPdfPendente = false);
+      if (_state.orcamentoPorId(widget.orcamentoId) != null) {
+        _avisarPdf(
+          'O orçamento mudou. Confira os dados atualizados e solicite o PDF novamente.',
+        );
+      }
+    } on FirebaseFailure catch (erro) {
+      if (!mounted) return;
+      _avisarPdf(
+        'O orçamento mudou. Não foi possível recarregar os dados. ${erro.message}',
+      );
+    }
+  }
+
+  void _avisarPdf(String mensagem) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensagem)));
   }
 
   Future<void> _confirmarExclusao(BuildContext context, String? id) async {
@@ -358,9 +444,10 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
 }
 
 class _ClienteResumo extends StatelessWidget {
-  const _ClienteResumo({required this.cliente});
+  const _ClienteResumo({required this.cliente, required this.arquivado});
 
-  final Cliente? cliente;
+  final ClienteSnapshot? cliente;
+  final bool arquivado;
 
   @override
   Widget build(BuildContext context) {
@@ -376,11 +463,12 @@ class _ClienteResumo extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          cliente?.nome ?? 'Cliente removido',
+          cliente?.nome ?? 'Dados originais do cliente não registrados.',
           style: theme.textTheme.headlineSmall?.copyWith(
             fontWeight: FontWeight.w800,
           ),
         ),
+        if (arquivado) const Text('Cadastro do cliente arquivado'),
         const SizedBox(height: 8),
         if (cliente != null)
           Wrap(
@@ -403,15 +491,17 @@ class _ClienteResumo extends StatelessWidget {
 class _StatusResumo extends StatelessWidget {
   const _StatusResumo({
     required this.orcamento,
+    required this.cadeiaInconsistente,
     required this.state,
     required this.onVisualizarPdf,
     required this.onCompartilharPdf,
   });
 
   final Orcamento orcamento;
+  final bool cadeiaInconsistente;
   final AppState state;
-  final VoidCallback onVisualizarPdf;
-  final VoidCallback onCompartilharPdf;
+  final VoidCallback? onVisualizarPdf;
+  final VoidCallback? onCompartilharPdf;
 
   @override
   Widget build(BuildContext context) {
@@ -419,6 +509,7 @@ class _StatusResumo extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButtonFormField<String>(
+          key: ValueKey(orcamento.status),
           initialValue: orcamento.status,
           decoration: const InputDecoration(labelText: 'Status'),
           items: const [
@@ -427,18 +518,20 @@ class _StatusResumo extends StatelessWidget {
             DropdownMenuItem(value: 'aprovado', child: Text('Aprovado')),
             DropdownMenuItem(value: 'recusado', child: Text('Recusado')),
           ],
-          onChanged: (value) async {
-            final id = orcamento.id;
-            if (value == null || id == null) return;
-            try {
-              await state.atualizarStatusOrcamento(id, value);
-            } catch (e) {
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Erro ao atualizar status: $e')),
-              );
-            }
-          },
+          onChanged: !orcamento.vigente || cadeiaInconsistente
+              ? null
+              : (value) async {
+                  final id = orcamento.id;
+                  if (value == null || id == null) return;
+                  try {
+                    await state.atualizarStatusOrcamento(id, value);
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erro ao atualizar status: $e')),
+                    );
+                  }
+                },
         ),
         const SizedBox(height: 12),
         _InfoChip(
@@ -449,6 +542,16 @@ class _StatusResumo extends StatelessWidget {
         _InfoChip(
           icon: Icons.tag_outlined,
           label: 'Ref. ${_idCurto(orcamento.id, 6)}',
+        ),
+        const SizedBox(height: 8),
+        _InfoChip(
+          icon: Icons.history_outlined,
+          label:
+              'Revisão ${orcamento.revisao} · ${cadeiaInconsistente
+                  ? 'Vínculos a revisar'
+                  : orcamento.vigente
+                  ? 'Vigente'
+                  : 'Substituída'}',
         ),
         const SizedBox(height: 8),
         _InfoChip(
@@ -495,7 +598,11 @@ class _InfoChip extends StatelessWidget {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [Icon(icon, size: 16), const SizedBox(width: 6), Text(label)],
+        children: [
+          Icon(icon, size: 16),
+          const SizedBox(width: 6),
+          Flexible(child: Text(label)),
+        ],
       ),
     );
   }
@@ -535,7 +642,7 @@ String _idCurto(String? id, int tamanho) {
   return id.substring(0, limite).toUpperCase();
 }
 
-String _tituloOrcamento(Cliente? cliente, Orcamento orcamento) {
+String _tituloOrcamento(ClienteSnapshot? cliente, Orcamento orcamento) {
   if (cliente != null) return 'Orçamento - ${cliente.nome}';
   return 'Orçamento de ${formatDate(orcamento.dataCriacao)}';
 }

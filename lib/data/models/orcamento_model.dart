@@ -2,12 +2,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../shared/formatters.dart';
 import 'campo_monetario.dart';
+import 'cliente_model.dart';
 import '../../shared/calculo_orcamento.dart';
 
 class Orcamento {
   final String? id;
   final String clienteId;
-  final DateTime dataCriacao;
+  final DateTime? dataCriacao;
   final String status;
   final double desconto;
   final CampoMonetario _total;
@@ -18,6 +19,19 @@ class Orcamento {
   final String observacoesParaCliente;
   final int validadeDias;
   final List<ItemOrcamentoEmbutido> itens;
+  final ClienteSnapshot? clienteSnapshot;
+  final DateTime? emitidoEm;
+  final int revisao;
+  final String? revisaoAnteriorId;
+  final String? substituidoPorId;
+  final bool metadadosRevisaoValidos;
+
+  bool get vigente => substituidoPorId == null;
+  // Versões antigas em aberto também podiam ter sido compartilhadas.
+  bool get conteudoProtegido =>
+      emitidoEm != null || status != 'em_aberto' || clienteSnapshot == null;
+  bool get podeExcluir =>
+      vigente && !conteudoProtegido && revisaoAnteriorId == null;
 
   Orcamento({
     this.id,
@@ -30,7 +44,13 @@ class Orcamento {
     this.observacoesParaCliente = '',
     this.validadeDias = 7,
     this.itens = const [],
-  }) : _total = CampoMonetario.novo(valorTotal);
+    this.clienteSnapshot,
+    this.emitidoEm,
+    this.revisao = 1,
+    this.revisaoAnteriorId,
+    this.substituidoPorId,
+  }) : metadadosRevisaoValidos = true,
+       _total = CampoMonetario.novo(valorTotal);
 
   Orcamento._({
     this.id,
@@ -43,6 +63,12 @@ class Orcamento {
     this.observacoesParaCliente = '',
     this.validadeDias = 7,
     this.itens = const [],
+    this.clienteSnapshot,
+    this.emitidoEm,
+    this.revisao = 1,
+    this.revisaoAnteriorId,
+    this.substituidoPorId,
+    required this.metadadosRevisaoValidos,
   }) : _total = total;
 
   BigInt get subtotalCentavos =>
@@ -52,6 +78,41 @@ class Orcamento {
       ? CalculoOrcamento.reais(subtotalCentavos)
       : double.nan;
   double get valorFinal => valorTotal;
+
+  static int maisRecentePrimeiro(Orcamento a, Orcamento b) =>
+      switch ((a.dataCriacao, b.dataCriacao)) {
+        (final primeiro?, final segundo?) => segundo.compareTo(primeiro),
+        (null, null) => 0,
+        (null, _) => 1,
+        (_, null) => -1,
+      };
+
+  bool mesmoConteudoComercial(Orcamento outro) {
+    if (_dadosComerciais != outro._dadosComerciais ||
+        itens.length != outro.itens.length) {
+      return false;
+    }
+    for (var i = 0; i < itens.length; i++) {
+      if (itens[i]._dadosComerciais != outro.itens[i]._dadosComerciais) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Object get _dadosComerciais => (
+    id,
+    clienteId,
+    clienteSnapshot?.nome,
+    clienteSnapshot?.telefone,
+    clienteSnapshot?.endereco,
+    dataCriacao?.microsecondsSinceEpoch,
+    revisao,
+    desconto,
+    totalRegistradoCentavos,
+    validadeDias,
+    observacoesParaCliente,
+  );
 
   bool mesmoTotal(double proposto) {
     final registrado = totalRegistradoCentavos;
@@ -73,7 +134,8 @@ class Orcamento {
   Map<String, dynamic> toFirestore({bool preservarTotalOriginal = false}) {
     return {
       'cliente_id': clienteId,
-      'data_criacao': Timestamp.fromDate(dataCriacao),
+      if (dataCriacao case final data?)
+        'data_criacao': Timestamp.fromDate(data),
       'status': status,
       'desconto': desconto,
       if (preservarTotalOriginal || !valorTotal.isFinite || !_total.presente)
@@ -85,6 +147,12 @@ class Orcamento {
         'observacoes_para_cliente': observacoesParaCliente,
       'validade_dias': validadeDias,
       'itens': itens.map((i) => i.toMap()).toList(),
+      if (clienteSnapshot case final cliente?)
+        'cliente_snapshot': cliente.toMap(),
+      if (emitidoEm case final data?) 'emitido_em': Timestamp.fromDate(data),
+      if (revisao != 1) 'revisao': revisao,
+      if (revisaoAnteriorId != null) 'revisao_anterior_id': revisaoAnteriorId,
+      if (substituidoPorId != null) 'substituido_por_id': substituidoPorId,
     };
   }
 
@@ -98,7 +166,7 @@ class Orcamento {
     return Orcamento._(
       id: id,
       clienteId: _stringValue(map['cliente_id']),
-      dataCriacao: _dateValue(map['data_criacao']),
+      dataCriacao: _optionalDate(map['data_criacao']),
       status: _statusValue(map['status']),
       desconto: desconto,
       total: CampoMonetario.ler(
@@ -113,10 +181,21 @@ class Orcamento {
       },
       validadeDias: _positiveInt(map['validade_dias'], fallback: 7),
       itens: itens,
+      clienteSnapshot: ClienteSnapshot.ler(map['cliente_snapshot']),
+      emitidoEm: _optionalDate(map['emitido_em']),
+      revisao: _positiveInt(map['revisao'], fallback: 1),
+      revisaoAnteriorId: _optionalString(map['revisao_anterior_id']),
+      substituidoPorId: _optionalString(map['substituido_por_id']),
+      metadadosRevisaoValidos:
+          (!map.containsKey('revisao') ||
+              (map['revisao'] is int && (map['revisao'] as int) > 0)) &&
+          _vinculoValido(map['revisao_anterior_id']) &&
+          _vinculoValido(map['substituido_por_id']),
     );
   }
 
   Orcamento copyWith({
+    String? id,
     String? clienteId,
     DateTime? dataCriacao,
     String? status,
@@ -126,9 +205,12 @@ class Orcamento {
     String? observacoesParaCliente,
     int? validadeDias,
     List<ItemOrcamentoEmbutido>? itens,
+    ClienteSnapshot? clienteSnapshot,
+    DateTime? emitidoEm,
+    String? substituidoPorId,
   }) {
     return Orcamento._(
-      id: id,
+      id: id ?? this.id,
       clienteId: clienteId ?? this.clienteId,
       dataCriacao: dataCriacao ?? this.dataCriacao,
       status: status ?? this.status,
@@ -141,6 +223,12 @@ class Orcamento {
           observacoesParaCliente ?? this.observacoesParaCliente,
       validadeDias: validadeDias ?? this.validadeDias,
       itens: itens ?? this.itens,
+      clienteSnapshot: clienteSnapshot ?? this.clienteSnapshot,
+      emitidoEm: emitidoEm ?? this.emitidoEm,
+      revisao: revisao,
+      revisaoAnteriorId: revisaoAnteriorId,
+      substituidoPorId: substituidoPorId ?? this.substituidoPorId,
+      metadadosRevisaoValidos: metadadosRevisaoValidos,
     );
   }
 }
@@ -171,6 +259,16 @@ class ItemOrcamentoEmbutido {
   double get subtotal => quantidade.isFinite && valorUnitario.isFinite
       ? CalculoOrcamento.reais(subtotalCentavos)
       : double.nan;
+
+  Object get _dadosComerciais => (
+    tipo,
+    origemId,
+    descricao,
+    quantidade,
+    unidade,
+    valorUnitario,
+    detalhesParaCliente,
+  );
 
   Map<String, dynamic> toMap() {
     return {
@@ -227,11 +325,18 @@ String? _optionalString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
-DateTime _dateValue(Object? value) {
+bool _vinculoValido(Object? valor) =>
+    valor == null ||
+    (valor is String &&
+        valor.isNotEmpty &&
+        valor == valor.trim() &&
+        !valor.contains('/'));
+
+DateTime? _optionalDate(Object? value) {
   if (value is Timestamp) return value.toDate();
   if (value is DateTime) return value;
-  if (value is String) return DateTime.tryParse(value) ?? DateTime.now();
-  return DateTime.now();
+  if (value is String) return DateTime.tryParse(value);
+  return null;
 }
 
 double _doubleValue(Object? value, {double fallback = 0}) {

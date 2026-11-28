@@ -307,7 +307,7 @@ class _HomePageState extends State<HomePage> {
                               _HomeActionCard(
                                 icon: Icons.request_quote_outlined,
                                 title: 'Orçamentos',
-                                value: '${state.orcamentos.length}',
+                                value: '${state.orcamentosVigentes.length}',
                                 description: 'Subtotal, desconto e total',
                                 color: const Color(0xFF3F5F88),
                                 onTap: () => _abrirTela(
@@ -352,7 +352,7 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          if (state.orcamentos.isEmpty)
+                          if (state.orcamentosVigentes.isEmpty)
                             Card(
                               child: Padding(
                                 padding: const EdgeInsets.all(18),
@@ -380,12 +380,10 @@ class _HomePageState extends State<HomePage> {
                             )
                           else
                             Column(
-                              children: state.orcamentos.take(3).map((
+                              children: state.orcamentosVigentes.take(3).map((
                                 orcamento,
                               ) {
-                                final cliente = state.clientePorId(
-                                  orcamento.clienteId,
-                                );
+                                final cliente = orcamento.clienteSnapshot;
                                 return Padding(
                                   padding: const EdgeInsets.only(bottom: 10),
                                   child: Card(
@@ -400,7 +398,7 @@ class _HomePageState extends State<HomePage> {
                                         ),
                                       ),
                                       subtitle: Text(
-                                        '${cliente?.nome ?? 'Cliente removido'} • '
+                                        '${cliente?.nome ?? 'Dados originais do cliente não registrados'} • '
                                         '${formatDate(orcamento.dataCriacao)} • '
                                         'Ref. ${_idCurto(orcamento.id, 6)}',
                                       ),
@@ -591,7 +589,7 @@ String _idCurto(String? id, int tamanho) {
   return id.substring(0, limite).toUpperCase();
 }
 
-String _tituloOrcamento(String? clienteNome, DateTime dataCriacao) {
+String _tituloOrcamento(String? clienteNome, DateTime? dataCriacao) {
   if (clienteNome != null) return 'Orçamento - $clienteNome';
   return 'Orçamento de ${formatDate(dataCriacao)}';
 }

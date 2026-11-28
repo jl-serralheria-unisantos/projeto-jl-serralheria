@@ -128,7 +128,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
                                       context,
                                       produtos[index],
                                     ),
-                                    onDelete: () => _confirmarExclusao(
+                                    onDesativar: () => _confirmarDesativacao(
                                       context,
                                       produtos[index],
                                     ),
@@ -151,7 +151,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
                                     context,
                                     produtos[index],
                                   ),
-                                  onDelete: () => _confirmarExclusao(
+                                  onDesativar: () => _confirmarDesativacao(
                                     context,
                                     produtos[index],
                                   ),
@@ -338,16 +338,19 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
     }
   }
 
-  Future<void> _confirmarExclusao(BuildContext context, Produto produto) async {
+  Future<void> _confirmarDesativacao(
+    BuildContext context,
+    Produto produto,
+  ) async {
     final state = _state;
     final id = produto.id!;
     final confirmado = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Excluir produto'),
+          title: const Text('Desativar produto'),
           content: Text(
-            'Remover ${produto.codigo ?? produto.nome} do catálogo?',
+            '${produto.nome} sairá das opções de novos itens. Os orçamentos existentes serão preservados.',
           ),
           actions: [
             TextButton(
@@ -356,7 +359,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Excluir'),
+              child: const Text('Desativar'),
             ),
           ],
         );
@@ -364,12 +367,12 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
     );
     if (confirmado ?? false) {
       try {
-        await state.excluirProduto(id);
+        await state.desativarProduto(id);
       } catch (e) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Erro ao excluir produto: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao desativar produto: $e')),
+        );
       }
     }
   }
@@ -379,12 +382,12 @@ class _ProdutoCard extends StatelessWidget {
   const _ProdutoCard({
     required this.produto,
     required this.onEdit,
-    required this.onDelete,
+    required this.onDesativar,
   });
 
   final Produto produto;
   final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final VoidCallback onDesativar;
 
   @override
   Widget build(BuildContext context) {
@@ -420,9 +423,9 @@ class _ProdutoCard extends StatelessWidget {
                   tooltip: 'Ações do produto',
                   onSelected: (value) {
                     if (value == 'edit') onEdit();
-                    if (value == 'delete') onDelete();
+                    if (value == 'disable') onDesativar();
                   },
-                  itemBuilder: (context) => const [
+                  itemBuilder: (context) => [
                     PopupMenuItem(
                       value: 'edit',
                       child: ListTile(
@@ -431,10 +434,11 @@ class _ProdutoCard extends StatelessWidget {
                       ),
                     ),
                     PopupMenuItem(
-                      value: 'delete',
+                      value: 'disable',
+                      enabled: produto.ativo,
                       child: ListTile(
-                        leading: Icon(Icons.delete_outline),
-                        title: Text('Excluir'),
+                        leading: Icon(Icons.archive_outlined),
+                        title: Text('Desativar'),
                       ),
                     ),
                   ],

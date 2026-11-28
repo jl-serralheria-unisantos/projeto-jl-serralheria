@@ -6,11 +6,130 @@ service cloud.firestore {
       return '';
     }
 
-    match /{collection}/{document} {
-      allow read, write: if collection in ['clientes', 'produtos', 'servicos', 'orcamentos']
-        && request.auth != null
+    function proprietario() {
+      return request.auth != null
         && request.auth.uid == ownerUid()
         && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    match /{collection}/{document} {
+      allow read, create, update: if collection in ['clientes', 'produtos', 'servicos']
+        && proprietario();
+    }
+
+    match /orcamentos/{id} {
+      function caminho(outroId) {
+        return /databases/$(database)/documents/orcamentos/$(outroId);
+      }
+
+      function idValido(outroId) {
+        return outroId is string && outroId.matches('^[^/]+$');
+      }
+
+      function snapshotValido(dados) {
+        let cliente = dados.get('cliente_snapshot', null);
+        return cliente is map
+          && cliente.keys().hasOnly(['nome', 'telefone', 'endereco'])
+          && cliente.get('nome', null) is string && cliente.get('telefone', null) is string
+          && (cliente.get('endereco', null) == null || cliente.endereco is string);
+      }
+
+      function vigente(dados) {
+        return dados.get('substituido_por_id', null) == null;
+      }
+
+      function protegido(dados) {
+        return dados.get('emitido_em', null) != null
+          || dados.get('status', 'em_aberto') != 'em_aberto'
+          || !snapshotValido(dados);
+      }
+
+      function dadosComerciaisValidos(dados) {
+        return snapshotValido(dados) && idValido(dados.cliente_id)
+          && dados.itens is list && dados.itens.size() > 0
+          && dados.valor_total is number && dados.desconto is number
+          && dados.validade_dias is int && dados.validade_dias > 0
+          && dados.observacoes is string
+          && dados.get('observacoes_para_cliente', '') is string;
+      }
+
+      function rascunhoNovo(dados) {
+        return dados.keys().hasOnly([
+            'cliente_id', 'cliente_snapshot', 'data_criacao', 'status',
+            'desconto', 'valor_total', 'observacoes', 'observacoes_para_cliente',
+            'validade_dias', 'itens', 'revisao', 'revisao_anterior_id'
+          ])
+          && dados.status == 'em_aberto' && dados.data_criacao is timestamp
+          && dadosComerciaisValidos(dados);
+      }
+
+      function numero(dados) {
+        return dados.get('revisao', 1);
+      }
+
+      function criaRevisao(novos) {
+        let anterior = novos.get('revisao_anterior_id', null);
+        return idValido(anterior) && anterior != id
+          && exists(caminho(anterior))
+          && predecessorValido(anterior, novos);
+      }
+
+      function predecessorValido(anterior, novos) {
+        let antes = get(caminho(anterior)).data;
+        let depois = getAfter(caminho(anterior)).data;
+        return vigente(antes) && protegido(antes)
+          && numero(antes) is int && numero(antes) >= 1
+          && numero(novos) is int && numero(novos) == numero(antes) + 1
+          && depois.get('substituido_por_id', null) == id;
+      }
+
+      function apontaParaNovaRevisao(antes, novos) {
+        let proximo = novos.get('substituido_por_id', null);
+        return vigente(antes) && protegido(antes)
+          && idValido(proximo) && proximo != id
+          && !exists(caminho(proximo))
+          && existsAfter(caminho(proximo))
+          && getAfter(caminho(proximo)).data.get('revisao_anterior_id', null) == id;
+      }
+
+      function transicaoStatus(antes, novos, campos) {
+        let anterior = antes.get('status', 'em_aberto');
+        let atual = novos.get('status', 'em_aberto');
+        let marcaAnterior = antes.get('emitido_em', null);
+        let marcaAtual = novos.get('emitido_em', null);
+        return campos.hasOnly(['status', 'emitido_em'])
+          && (!campos.hasAny(['status'])
+            || ('status' in novos && atual in ['em_aberto', 'enviado', 'aprovado', 'recusado']))
+          && (marcaAnterior == null
+            ? (marcaAtual is timestamp
+              || (marcaAtual == null && anterior == 'em_aberto' && atual == 'em_aberto'
+                && !campos.hasAny(['emitido_em'])))
+            : marcaAtual == marcaAnterior);
+      }
+
+      function atualizacaoValida(antes, novos) {
+        let campos = novos.diff(antes).affectedKeys();
+        return vigente(antes) && (
+          transicaoStatus(antes, novos, campos)
+          || (!protegido(antes) && dadosComerciaisValidos(novos)
+            && campos.hasOnly([
+                'cliente_id', 'cliente_snapshot', 'desconto', 'valor_total',
+                'observacoes', 'observacoes_para_cliente', 'validade_dias', 'itens'
+              ]))
+          || (campos.hasOnly(['substituido_por_id'])
+            && apontaParaNovaRevisao(antes, novos))
+        );
+      }
+
+      allow read: if proprietario();
+      allow create: if proprietario() && rascunhoNovo(request.resource.data)
+        && ((!('revisao_anterior_id' in request.resource.data)
+            && numero(request.resource.data) is int && numero(request.resource.data) == 1)
+          || criaRevisao(request.resource.data));
+      allow update: if proprietario() && atualizacaoValida(resource.data, request.resource.data);
+      allow delete: if proprietario() && vigente(resource.data) && !protegido(resource.data)
+        && resource.data.get('revisao_anterior_id', null) == null
+        && numero(resource.data) == 1;
     }
   }
 }

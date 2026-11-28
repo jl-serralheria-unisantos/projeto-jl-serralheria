@@ -92,7 +92,7 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
                             _ResumoTile(
                               icon: Icons.request_quote_outlined,
                               label: 'Orçamentos',
-                              value: '${state.orcamentos.length}',
+                              value: '${state.orcamentosVigentes.length}',
                             ),
                             _ResumoTile(
                               icon: Icons.payments_outlined,
@@ -128,7 +128,7 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
                         ),
                         const SizedBox(height: 12),
                         Expanded(
-                          child: state.orcamentos.isEmpty
+                          child: state.orcamentosNaLista.isEmpty
                               ? const _EmptyOrcamentos()
                               : TabBarView(
                                   children: statusTabs.map((tab) {
@@ -184,15 +184,14 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
   }
 
   List<Orcamento> _orcamentosPorStatus(AppState state, String status) {
-    return state.orcamentos
+    return state.orcamentosNaLista
         .where((orcamento) => orcamento.status == status)
         .toList(growable: false);
   }
 
   Widget _buildOrcamentoCard(BuildContext context, Orcamento orcamento) {
-    final state = _state;
     final orcamentoId = orcamento.id;
-    final cliente = state.clientePorId(orcamento.clienteId);
+    final cliente = orcamento.clienteSnapshot;
     return Card(
       child: ListTile(
         leading: CircleAvatar(
@@ -205,11 +204,11 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
         subtitle: Text(
-          '${cliente?.nome ?? 'Cliente removido'} • '
+          '${cliente?.nome ?? 'Dados originais do cliente não registrados'} • '
           '${formatDate(orcamento.dataCriacao)} • '
           '${orcamento.itens.length} itens • '
           '${orcamento.totalRegistradoCentavos == null ? 'Total a revisar' : formatMoney(orcamento.valorFinal)} • '
-          'Ref. ${_idCurto(orcamentoId, 6)}',
+          'Ref. ${_idCurto(orcamentoId, 6)} • Revisão ${orcamento.revisao}',
         ),
         trailing: PopupMenuButton<String>(
           tooltip: 'Ações do orçamento',
@@ -219,7 +218,7 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
             if (value == 'open') _abrirDetalhe(context, orcamentoId);
             if (value == 'edit') _abrirEdicao(context, orcamentoId);
           },
-          itemBuilder: (context) => const [
+          itemBuilder: (context) => [
             PopupMenuItem(
               value: 'open',
               child: ListTile(
@@ -231,7 +230,9 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
               value: 'edit',
               child: ListTile(
                 leading: Icon(Icons.edit_outlined),
-                title: Text('Editar'),
+                title: Text(
+                  orcamento.conteudoProtegido ? 'Criar revisão' : 'Editar',
+                ),
               ),
             ),
           ],
@@ -358,7 +359,7 @@ String _idCurto(String? id, int tamanho) {
   return id.substring(0, limite).toUpperCase();
 }
 
-String _tituloOrcamento(String? clienteNome, DateTime dataCriacao) {
+String _tituloOrcamento(String? clienteNome, DateTime? dataCriacao) {
   if (clienteNome != null) return 'Orçamento - $clienteNome';
   return 'Orçamento de ${formatDate(dataCriacao)}';
 }

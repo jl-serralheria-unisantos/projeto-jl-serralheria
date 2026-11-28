@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'data/models/cliente_model.dart';
+import 'data/models/cadeias_orcamento.dart';
 import 'data/models/orcamento_model.dart';
 import 'data/models/produto_model.dart';
 import 'data/models/servico_model.dart';
@@ -127,14 +128,21 @@ class AppState extends ChangeNotifier {
   String? erroCarregamento;
   int _tempItemId = -1;
 
-  List<Orcamento> get orcamentosEmProposta =>
-      orcamentos.where((o) => o.status != 'recusado').toList(growable: false);
+  CadeiasOrcamento get _cadeias => CadeiasOrcamento.analisar(orcamentos);
+
+  List<Orcamento> get orcamentosVigentes => _cadeias.vigentes;
+  List<Orcamento> get orcamentosNaLista => _cadeias.naLista;
+  bool cadeiaInconsistente(Orcamento orcamento) =>
+      _cadeias.versoesInconsistentes.contains(orcamento);
 
   ResumoPropostas get resumoEmPropostas {
+    final cadeias = _cadeias;
     var soma = BigInt.zero;
     var conhecidos = 0;
-    final invalidos = <Orcamento>[];
-    for (final proposta in orcamentosEmProposta) {
+    final invalidos = [...cadeias.inconsistentes];
+    for (final proposta in cadeias.vigentes.where(
+      (o) => o.status != 'recusado',
+    )) {
       final centavos = proposta.totalRegistradoCentavos;
       if (centavos == null) {
         invalidos.add(proposta);
@@ -202,6 +210,8 @@ class AppState extends ChangeNotifier {
     if (_disposed) throw StateError('A sessão foi encerrada.');
     try {
       return await operation();
+    } on OrcamentoConflito {
+      rethrow;
     } catch (error) {
       throw FirebaseFailure.forOperation(
         error,
@@ -261,6 +271,7 @@ class AppState extends ChangeNotifier {
         telefone: cliente.telefone,
         endereco: cliente.endereco,
         observacoes: cliente.observacoes,
+        arquivado: cliente.arquivado,
       );
       clientes.add(novo);
       clientes.sort((a, b) => a.nome.compareTo(b.nome));
@@ -271,24 +282,26 @@ class AppState extends ChangeNotifier {
     if (_disposed) return cliente.id!;
     final index = clientes.indexWhere((c) => c.id == cliente.id);
     if (index >= 0) {
-      clientes[index] = cliente;
+      clientes[index] = Cliente.fromMap(cliente.id!, {
+        ...cliente.toFirestore(),
+        'arquivado': clientes[index].arquivado,
+      });
       clientes.sort((a, b) => a.nome.compareTo(b.nome));
       _notify();
     }
     return cliente.id!;
   }
 
-  Future<void> excluirCliente(String id) async {
-    final temOrcamentoVinculado = orcamentos.any((o) => o.clienteId == id);
-    if (temOrcamentoVinculado) {
-      throw StateError(
-        'Nao e possivel excluir cliente com orcamento vinculado.',
-      );
-    }
-
-    await _write(() => _clienteRepo.excluir(id));
+  Future<void> definirArquivamentoCliente(String id, bool arquivado) async {
+    await _write(() => _clienteRepo.definirArquivamento(id, arquivado));
     if (_disposed) return;
-    clientes.removeWhere((c) => c.id == id);
+    final index = clientes.indexWhere((c) => c.id == id);
+    if (index < 0) return;
+    final cliente = clientes[index];
+    clientes[index] = Cliente.fromMap(id, {
+      ...cliente.toFirestore(),
+      'arquivado': arquivado,
+    });
     _notify();
   }
 
@@ -327,10 +340,15 @@ class AppState extends ChangeNotifier {
     return produto.id!;
   }
 
-  Future<void> excluirProduto(String id) async {
-    await _write(() => _produtoRepo.excluir(id));
+  Future<void> desativarProduto(String id) async {
+    await _write(() => _produtoRepo.desativar(id));
     if (_disposed) return;
-    produtos.removeWhere((p) => p.id == id);
+    final index = produtos.indexWhere((p) => p.id == id);
+    if (index < 0) return;
+    produtos[index] = Produto.fromMap(id, {
+      ...produtos[index].toFirestore(),
+      'ativo': false,
+    });
     _notify();
   }
 
@@ -367,10 +385,15 @@ class AppState extends ChangeNotifier {
     return servico.id!;
   }
 
-  Future<void> excluirServico(String id) async {
-    await _write(() => _servicoRepo.excluir(id));
+  Future<void> desativarServico(String id) async {
+    await _write(() => _servicoRepo.desativar(id));
     if (_disposed) return;
-    servicos.removeWhere((s) => s.id == id);
+    final index = servicos.indexWhere((s) => s.id == id);
+    if (index < 0) return;
+    servicos[index] = Servico.fromMap(id, {
+      ...servicos[index].toFirestore(),
+      'ativo': false,
+    });
     _notify();
   }
 
@@ -384,11 +407,8 @@ class AppState extends ChangeNotifier {
     required String observacoes,
     String observacoesParaCliente = '',
   }) async {
-    _validarDadosOrcamento(
-      clienteId: clienteId,
-      itens: itens,
-      validadeDias: validadeDias,
-    );
+    _validarDadosOrcamento(itens: itens, validadeDias: validadeDias);
+    final cliente = _clienteParaOrcamento(clienteId);
     final itensEmbutidos = _itensEmbutidos(itens);
 
     final valorFinal = CalculoOrcamento.total(
@@ -398,6 +418,7 @@ class AppState extends ChangeNotifier {
 
     final orcamento = Orcamento(
       clienteId: clienteId,
+      clienteSnapshot: ClienteSnapshot.deCadastro(cliente),
       dataCriacao: DateTime.now(),
       status: 'em_aberto',
       desconto: desconto,
@@ -410,19 +431,7 @@ class AppState extends ChangeNotifier {
 
     final id = await _write(() => _orcamentoRepo.inserir(orcamento));
     if (_disposed) return id;
-    final novo = Orcamento(
-      id: id,
-      clienteId: orcamento.clienteId,
-      dataCriacao: orcamento.dataCriacao,
-      status: orcamento.status,
-      desconto: orcamento.desconto,
-      valorTotal: orcamento.valorTotal,
-      validadeDias: orcamento.validadeDias,
-      observacoes: orcamento.observacoes,
-      observacoesParaCliente: orcamento.observacoesParaCliente,
-      itens: orcamento.itens,
-    );
-    orcamentos.insert(0, novo);
+    orcamentos.insert(0, orcamento.copyWith(id: id));
     _notify();
     return id;
   }
@@ -435,26 +444,61 @@ class AppState extends ChangeNotifier {
     required int validadeDias,
     required String observacoes,
     String? observacoesParaCliente,
+    bool atualizarDadosCliente = false,
   }) async {
-    _validarDadosOrcamento(
-      clienteId: clienteId,
-      itens: itens,
-      validadeDias: validadeDias,
-    );
+    _validarDadosOrcamento(itens: itens, validadeDias: validadeDias);
 
-    final index = orcamentos.indexWhere((o) => o.id == id);
-    if (index < 0) {
-      throw StateError('Orcamento nao encontrado.');
+    final anterior = orcamentoPorId(id);
+    if (anterior == null || !anterior.vigente) {
+      throw StateError('Abra a revisão vigente para fazer alterações.');
+    }
+    if (cadeiaInconsistente(anterior)) {
+      throw StateError('Os vínculos desta proposta precisam de revisão.');
     }
 
+    final mesmoCliente = anterior.clienteId == clienteId;
+    final snapshotAnterior = mesmoCliente ? anterior.clienteSnapshot : null;
+    final snapshot = snapshotAnterior != null && !atualizarDadosCliente
+        ? snapshotAnterior
+        : ClienteSnapshot.deCadastro(
+            _clienteParaOrcamento(clienteId, permitirArquivado: mesmoCliente),
+          );
     final itensEmbutidos = _itensEmbutidos(itens);
     final valorFinal = CalculoOrcamento.total(
       CalculoOrcamento.somar(itensEmbutidos.map((i) => i.subtotalCentavos)),
       desconto,
     );
 
-    final atualizado = orcamentos[index].copyWith(
+    if (anterior.conteudoProtegido) {
+      final revisao = Orcamento(
+        clienteId: clienteId,
+        clienteSnapshot: snapshot,
+        dataCriacao: DateTime.now(),
+        revisao: anterior.revisao + 1,
+        revisaoAnteriorId: id,
+        desconto: desconto,
+        valorTotal: valorFinal,
+        validadeDias: validadeDias,
+        observacoes: observacoes,
+        observacoesParaCliente:
+            observacoesParaCliente ?? anterior.observacoesParaCliente,
+        itens: itensEmbutidos,
+      );
+      final nova = await _write(
+        () => _orcamentoRepo.inserirRevisao(id, revisao),
+      );
+      if (!_disposed) {
+        _guardarOrcamento(anterior.copyWith(substituidoPorId: nova.id));
+        _guardarOrcamento(nova);
+        _ordenarOrcamentos();
+        _notify();
+      }
+      return nova.id!;
+    }
+
+    final atualizado = anterior.copyWith(
       clienteId: clienteId,
+      clienteSnapshot: snapshot,
       desconto: desconto,
       valorTotal: valorFinal,
       validadeDias: validadeDias,
@@ -465,25 +509,64 @@ class AppState extends ChangeNotifier {
 
     await _write(() => _orcamentoRepo.atualizar(atualizado));
     if (_disposed) return id;
-    orcamentos[index] = atualizado;
+    _guardarOrcamento(atualizado);
     _ordenarOrcamentos();
     _notify();
     return id;
   }
 
   Future<void> atualizarStatusOrcamento(String id, String status) async {
-    await _write(
+    final atualizado = await _write(
       () => _orcamentoRepo.atualizarStatus(orcamentoId: id, status: status),
     );
     if (_disposed) return;
-    final index = orcamentos.indexWhere((o) => o.id == id);
-    if (index >= 0) {
-      orcamentos[index] = orcamentos[index].copyWith(status: status);
-      _notify();
+    _guardarOrcamento(atualizado);
+    _notify();
+  }
+
+  Future<ResultadoEmissao> registrarEmissaoOrcamento(
+    Orcamento conferido,
+  ) async {
+    try {
+      final resultado = await _write(
+        () => _orcamentoRepo.registrarEmissao(conferido, DateTime.now()),
+      );
+      if (resultado case EmissaoAutorizada(:final orcamento) when !_disposed) {
+        _guardarOrcamento(orcamento);
+        _notify();
+      }
+      return resultado;
+    } on OrcamentoConflito {
+      await carregarTudo();
+      rethrow;
     }
   }
 
+  Future<void> recarregarOrcamentoParaEmissao(String id) async {
+    if (_disposed) return;
+    final Orcamento? atualizado;
+    try {
+      atualizado = await _orcamentoRepo.buscarPorId(id, noServidor: true);
+    } catch (erro) {
+      throw FirebaseFailure.forOperation(
+        erro,
+        'Não foi possível recarregar o orçamento.',
+      );
+    }
+    if (_disposed) return;
+    if (atualizado == null) {
+      orcamentos.removeWhere((orcamento) => orcamento.id == id);
+    } else {
+      _guardarOrcamento(atualizado);
+    }
+    _notify();
+  }
+
   Future<void> excluirOrcamento(String id) async {
+    final orcamento = orcamentoPorId(id);
+    if (orcamento != null && cadeiaInconsistente(orcamento)) {
+      throw StateError('Os vínculos desta proposta precisam de revisão.');
+    }
     await _write(() => _orcamentoRepo.excluir(id));
     if (_disposed) return;
     orcamentos.removeWhere((o) => o.id == id);
@@ -508,17 +591,30 @@ class AppState extends ChangeNotifier {
   }
 
   void _ordenarOrcamentos() {
-    orcamentos.sort((a, b) => b.dataCriacao.compareTo(a.dataCriacao));
+    orcamentos.sort(Orcamento.maisRecentePrimeiro);
+  }
+
+  void _guardarOrcamento(Orcamento orcamento) {
+    final index = orcamentos.indexWhere((o) => o.id == orcamento.id);
+    if (index < 0) {
+      orcamentos.add(orcamento);
+    } else {
+      orcamentos[index] = orcamento;
+    }
+  }
+
+  Cliente _clienteParaOrcamento(String id, {bool permitirArquivado = false}) {
+    final cliente = clientePorId(id);
+    if (cliente == null || (cliente.arquivado && !permitirArquivado)) {
+      throw StateError('Selecione um cliente ativo para o orçamento.');
+    }
+    return cliente;
   }
 
   void _validarDadosOrcamento({
-    required String clienteId,
     required List<OrcamentoItem> itens,
     required int validadeDias,
   }) {
-    if (clientePorId(clienteId) == null) {
-      throw StateError('Cliente selecionado nao encontrado.');
-    }
     if (itens.isEmpty) {
       throw StateError('Inclua pelo menos um item no orcamento.');
     }

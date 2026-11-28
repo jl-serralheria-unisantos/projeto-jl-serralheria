@@ -48,6 +48,7 @@ class _EstadoDeTeste extends ChangeNotifier implements AppState {
   @override
   Orcamento orcamentoPorId(String id) => Orcamento.fromMap(id, {
     'cliente_id': 'c',
+    'cliente_snapshot': {'nome': 'Cliente', 'telefone': ''},
     'valor_total': 0.13,
     'itens': [
       {

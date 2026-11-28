@@ -76,7 +76,8 @@ class _Banco {
         'orc': {
           'cliente_id': 'c',
           'valor_total': total,
-          'status': 'enviado',
+          'status': 'em_aberto',
+          'cliente_snapshot': {'nome': 'Cliente', 'telefone': ''},
           'data_criacao': Timestamp.fromDate(DateTime(2024)),
           'itens': [
             {'quantidade': 1, 'valor_unitario': 100, 'descricao': 'Original'},
@@ -253,7 +254,7 @@ void main() {
         final doc = banco.orcamentos.registros['orc']!;
         expect(doc['valor_total'], confirmar ? 120 : 100);
         expect(doc['itens'][0]['valor_unitario'], confirmar ? 120 : 100);
-        expect(doc['status'], 'enviado');
+        expect(doc['status'], 'em_aberto');
         expect(doc['data_criacao'], Timestamp.fromDate(DateTime(2024)));
       },
     );

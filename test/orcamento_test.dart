@@ -46,10 +46,7 @@ void main() {
     }
     expect(salvo.subtotal, 26);
     expect(salvo.toFirestore()['valor_total'], 24.75);
-    final bytes = await const PdfService().gerarOrcamento(
-      orcamento: salvo,
-      cliente: null,
-    );
+    final bytes = await const PdfService().gerarOrcamento(orcamento: salvo);
     expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
   });
 
@@ -69,7 +66,7 @@ void main() {
       expect(antigo.subtotal, 0.26);
       expect(antigo.requerRevisao, isTrue);
       await expectLater(
-        const PdfService().gerarOrcamento(orcamento: antigo, cliente: null),
+        const PdfService().gerarOrcamento(orcamento: antigo),
         throwsStateError,
       );
       expect(Orcamento.fromMap('id', {'itens': itens}).valorFinal, 0.25);
@@ -100,7 +97,7 @@ void main() {
     expect(antigo.requerRevisao, isTrue);
     expect(antigo.subtotal.isNaN, isTrue);
     await expectLater(
-      const PdfService().gerarOrcamento(orcamento: antigo, cliente: null),
+      const PdfService().gerarOrcamento(orcamento: antigo),
       throwsStateError,
     );
   });

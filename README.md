@@ -99,9 +99,9 @@ node scripts/prepare-firestore.mjs .env.owner.json build/ativacao/candidato.rule
 npx --yes firebase-tools@14.27.0 emulators:exec --only "auth,firestore" --project demo-jl-serralheria "node scripts/test-firestore.mjs build/ativacao/candidato.rules .env.owner.json"
 ```
 
-O primeiro comando gera um arquivo separado. O segundo lê o candidato sem modificá-lo, verifica o UID contra o JSON do build e carrega o conteúdo no emulador. A suíte cobre o template fechado, os quatro cadastros e os acessos por UID, provedor e caminho. Somente após aprovação ela imprime o SHA-256 e grava `candidato.rules.sha256`. Arquive o candidato, o hash e a identificação do build juntos. Repita a validação após qualquer alteração.
+O primeiro comando gera um arquivo separado. O segundo lê o candidato sem modificá-lo, verifica o UID contra o JSON do build e carrega o conteúdo no emulador. A suíte cobre autorização por UID, provedor e caminho, arquivamento, leitura de legados, imutabilidade do histórico e a criação atômica de revisões. Somente após aprovação ela imprime o SHA-256 e grava `candidato.rules.sha256`. Arquive o candidato, o hash e a identificação do build juntos. Repita a validação após qualquer alteração.
 
-Na ativação manual, confira projeto, banco e conta no console, a sincronização das últimas alterações e a assinatura do APK instalado. Coordene a atualização do aplicativo e a publicação **do candidato aprovado**. O `firebase.json` da raiz aponta ao template fechado. Depois da publicação, confira o conteúdo do ruleset da release ativa e seu SHA-256 comparando os mesmos bytes UTF-8 com o registro da validação. Verifique o acesso do proprietário por leitura. Versões antigas sem login perdem o acesso ao servidor após a propagação. A transição preserva os documentos e dispensa migração. Para recuperação de senha, redefina a senha da mesma conta para preservar o UID.
+Na ativação manual, confira projeto, banco e conta no console, a sincronização das últimas alterações e a assinatura do APK. Instale a versão atual antes de liberar o uso após a atualização das regras. No projeto correto, abra **Firestore Database → Rules**, carregue o conteúdo **do candidato aprovado com o UID real** e publique manualmente. O `firebase.json` da raiz aponta ao template fechado. Compare o SHA-256 dos bytes UTF-8 do ruleset publicado com o registro da validação e confirme a leitura com a conta do proprietário. A transição preserva os documentos e dispensa migração. Para recuperação de senha, redefina a senha da mesma conta para preservar o UID.
 
 ### Sessão e acesso offline
 
@@ -266,6 +266,18 @@ python scripts/check-pdf-fixtures.py build/pdf-qa/samples
 ### Gravações pendentes nos cadastros
 
 O formulário mantém os campos preenchidos enquanto aguarda o resultado. Após oito segundos, **Sair e aguardar** fecha o diálogo e deixa a operação em andamento. O SDK do Firestore pode sincronizar uma gravação pendente ao recuperar a conexão. Enquanto a operação estiver pendente na mesma sessão do aplicativo, o cadastro impede reenviar o mesmo registro ou iniciar outra criação da mesma categoria. Depois de reiniciar o aplicativo, confira a lista antes de cadastrar novamente, pois o bloqueio de interface é mantido em memória.
+
+### Histórico, revisões e arquivamento
+
+Cada novo orçamento guarda em `cliente_snapshot` o nome, o telefone e o endereço usados na proposta. O PDF lê esse snapshot e os itens e valores já armazenados no orçamento. Alterações posteriores no cadastro ou no catálogo ficam fora da versão registrada. Na edição, o proprietário pode selecionar outro cliente ou escolher explicitamente os dados atuais do cliente original.
+
+Visualizar ou compartilhar um PDF exige conexão. A transação compara a versão exibida com o conteúdo comercial salvo e registra a primeira tentativa de emissão antes de abrir a ação do sistema, inclusive com status **Em aberto**. Se houver divergência, os dados atualizados são exibidos e o proprietário precisa solicitar o PDF novamente. Alterar o status para **Enviado**, **Aprovado** ou **Recusado** também protege a versão. Uma ação cancelada depois da gravação continua protegida.
+
+Rascunhos com snapshot podem ser editados no mesmo documento. Ao salvar alterações de uma versão protegida, o aplicativo cria uma revisão numerada, com ID próprio, nova data e status **Em aberto**. As regras exigem que a nova revisão e o vínculo recíproco com a versão substituída sejam gravados na mesma operação. Os botões no detalhe permitem navegar pelas versões e gerar o PDF da versão selecionada. O painel conta somente a versão vigente de cada cadeia válida e sinaliza **Total parcial** se houver valores ou vínculos pendentes de revisão. As versões inconsistentes ficam acessíveis na lista para consulta. As regras protegem o histórico contra alterações comerciais e exclusões físicas pelos clientes.
+
+Orçamentos antigos sem snapshot são tratados como versões potencialmente emitidas, inclusive quando estão em aberto. A tela e o PDF informam que os dados originais do cliente não foram registrados. Datas ausentes ou ilegíveis também aparecem como não registradas. A primeira revisão criada a partir de um legado pode usar o cadastro disponível no momento da edição. O documento anterior continua sem snapshot.
+
+Clientes podem ser arquivados e reativados na tela de cadastro. O orçamento mantém o vínculo, e clientes arquivados deixam de aparecer nas opções de novas propostas. Produtos e serviços desativados continuam no catálogo e nos itens históricos.
 
 ### Política financeira
 

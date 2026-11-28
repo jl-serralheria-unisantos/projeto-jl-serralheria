@@ -99,15 +99,17 @@ void main() {
         _itemInterno,
         _orcamentoInterno,
       ).copyWith(observacoesParaCliente: _notaPublica);
-      final cliente = _cliente(_clienteInterno);
-      await pdf.visualizarOrcamento(orcamento: orcamento, cliente: cliente);
-      await pdf.compartilharOrcamento(orcamento: orcamento, cliente: cliente);
+      final comContato = orcamento.copyWith(
+        clienteSnapshot: ClienteSnapshot.deCadastro(_cliente(_clienteInterno)),
+      );
+      await pdf.visualizarOrcamento(orcamento: comContato);
+      await pdf.compartilharOrcamento(orcamento: comContato);
       final esperado = _conteudo(
         await pdf.gerarOrcamento(
           orcamento: _historico().copyWith(
             observacoesParaCliente: _notaPublica,
+            clienteSnapshot: ClienteSnapshot.deCadastro(_cliente()),
           ),
-          cliente: _cliente(),
         ),
       );
       expect(_conteudo(impresso!), esperado);
@@ -116,15 +118,15 @@ void main() {
   );
 
   test('observações internas não alteram o conteúdo binário do PDF', () async {
-    final historico = _historico(_itemInterno, _orcamentoInterno);
-    final mapaAntes = historico.toFirestore(preservarTotalOriginal: true);
-    final protegido = await pdf.gerarOrcamento(
-      orcamento: historico,
-      cliente: _cliente(_clienteInterno),
+    final historico = _historico(_itemInterno, _orcamentoInterno).copyWith(
+      clienteSnapshot: ClienteSnapshot.deCadastro(_cliente(_clienteInterno)),
     );
+    final mapaAntes = historico.toFirestore(preservarTotalOriginal: true);
+    final protegido = await pdf.gerarOrcamento(orcamento: historico);
     final semObservacoes = await pdf.gerarOrcamento(
-      orcamento: _historico(),
-      cliente: _cliente(),
+      orcamento: _historico().copyWith(
+        clienteSnapshot: ClienteSnapshot.deCadastro(_cliente()),
+      ),
     );
     expect(_conteudo(protegido), _conteudo(semObservacoes));
     expect(historico.toFirestore(preservarTotalOriginal: true), mapaAntes);
@@ -150,13 +152,11 @@ void main() {
     );
     final orcamento = Orcamento.fromMap('sem-itens', {
       'valor_total': 8.25,
+      'cliente_snapshot': ClienteSnapshot.deCadastro(cliente).toMap(),
       'data_criacao': DateTime(2026, 3, 10),
       'observacoes': _orcamentoInterno,
     });
-    final bytes = await pdf.gerarOrcamento(
-      orcamento: orcamento,
-      cliente: cliente,
-    );
+    final bytes = await pdf.gerarOrcamento(orcamento: orcamento);
     expect(
       RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(bytes)).length,
       greaterThan(2),
@@ -186,6 +186,7 @@ void main() {
       );
       final original = Orcamento(
         clienteId: 'cliente-teste',
+        clienteSnapshot: ClienteSnapshot.deCadastro(_cliente(_clienteInterno)),
         dataCriacao: DateTime(2026, 3, 10),
         desconto: 0.2,
         valorTotal: 11.5,
@@ -200,10 +201,7 @@ void main() {
       );
       expect(orcamento.subtotal, 11.7);
       expect(orcamento.observacoesParaCliente, _notaPublica);
-      final bytes = await pdf.gerarOrcamento(
-        orcamento: orcamento,
-        cliente: _cliente(_clienteInterno),
-      );
+      final bytes = await pdf.gerarOrcamento(orcamento: orcamento);
       final conteudo = latin1.decode(bytes);
       expect(
         RegExp(r'/Type\s*/Page\b').allMatches(conteudo).length,

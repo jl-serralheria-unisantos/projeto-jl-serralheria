@@ -29,7 +29,5 @@ class ProdutoRepository {
     await _col.doc(produto.id).update(produto.toFirestore());
   }
 
-  Future<void> excluir(String id) async {
-    await _col.doc(id).delete();
-  }
+  Future<void> desativar(String id) => _col.doc(id).update({'ativo': false});
 }

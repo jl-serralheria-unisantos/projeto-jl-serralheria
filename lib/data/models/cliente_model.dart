@@ -6,6 +6,7 @@ class Cliente {
   final String telefone;
   final String? endereco;
   final String? observacoes;
+  final bool arquivado;
 
   Cliente({
     this.id,
@@ -13,6 +14,7 @@ class Cliente {
     required this.telefone,
     this.endereco,
     this.observacoes,
+    this.arquivado = false,
   });
 
   Map<String, dynamic> toFirestore() {
@@ -21,17 +23,60 @@ class Cliente {
       'telefone': telefone,
       'endereco': endereco,
       'observacoes': observacoes,
+      'arquivado': arquivado,
     };
   }
 
-  factory Cliente.fromFirestore(DocumentSnapshot doc) {
-    final map = _documentData(doc);
+  factory Cliente.fromFirestore(DocumentSnapshot doc) =>
+      Cliente.fromMap(doc.id, _documentData(doc));
+
+  factory Cliente.fromMap(String id, Map<String, dynamic> map) {
     return Cliente(
-      id: doc.id,
+      id: id,
       nome: _stringValue(map['nome'], fallback: 'Cliente sem nome'),
       telefone: _stringValue(map['telefone']),
       endereco: _optionalString(map['endereco']),
       observacoes: _optionalString(map['observacoes']),
+      arquivado: map['arquivado'] == true,
+    );
+  }
+}
+
+class ClienteSnapshot {
+  const ClienteSnapshot({
+    required this.nome,
+    required this.telefone,
+    this.endereco,
+  });
+
+  ClienteSnapshot.deCadastro(Cliente cliente)
+    : nome = cliente.nome,
+      telefone = cliente.telefone,
+      endereco = cliente.endereco;
+
+  final String nome;
+  final String telefone;
+  final String? endereco;
+
+  Map<String, dynamic> toMap() => {
+    'nome': nome,
+    'telefone': telefone,
+    'endereco': endereco,
+  };
+
+  static ClienteSnapshot? ler(Object? valor) {
+    if (valor is! Map ||
+        valor['nome'] is! String ||
+        valor['telefone'] is! String) {
+      return null;
+    }
+    return ClienteSnapshot(
+      nome: valor['nome'] as String,
+      telefone: valor['telefone'] as String,
+      endereco: switch (valor['endereco']) {
+        final String endereco => endereco,
+        _ => null,
+      },
     );
   }
 }

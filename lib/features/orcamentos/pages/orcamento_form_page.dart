@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_state.dart';
+import '../../../data/models/orcamento_model.dart';
 import '../../../shared/calculo_orcamento.dart';
 import '../../../shared/formatters.dart';
 import 'orcamento_detalhe_page.dart';
@@ -30,9 +31,33 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
   String? _clienteId;
   bool _salvando = false;
   bool _carregouOrcamentoInicial = false;
+  bool _atualizarDadosCliente = false;
   late AppState _state;
 
   bool get _editando => widget.orcamentoId != null;
+  Orcamento? get _anterior => switch (widget.orcamentoId) {
+    final String id => _state.orcamentoPorId(id),
+    _ => null,
+  };
+
+  Map<String, String> get _clientesDisponiveis {
+    final anterior = _anterior;
+    final clientes = {
+      for (final cliente in _state.clientes)
+        if (cliente.id != null && !cliente.arquivado) cliente.id!: cliente.nome,
+    };
+    if (anterior != null) {
+      final id = anterior.clienteId;
+      final cadastro = _state.clientes
+          .where((cliente) => cliente.id == id)
+          .firstOrNull;
+      final nome = anterior.clienteSnapshot?.nome ?? cadastro?.nome;
+      if (id.isNotEmpty && nome != null) {
+        clientes[id] = cadastro?.arquivado == true ? '$nome (arquivado)' : nome;
+      }
+    }
+    return clientes;
+  }
 
   BigInt? get _subtotalCentavos =>
       _itens.any((i) => !i.quantidade.isFinite || !i.valorUnitario.isFinite)
@@ -75,14 +100,32 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
           );
         }
 
-        _sincronizarClienteSelecionado(state);
-        final temClientes = state.clientes.any((cliente) => cliente.id != null);
+        final anterior = _anterior;
+        if (anterior != null && !anterior.vigente) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Revisão substituída')),
+            body: const Center(
+              child: Text('Abra a revisão vigente para editar.'),
+            ),
+          );
+        }
+        final criandoRevisao = anterior?.conteudoProtegido ?? false;
+        final clientes = _clientesDisponiveis;
+        if (!clientes.containsKey(_clienteId)) {
+          _clienteId = _editando ? null : clientes.keys.firstOrNull;
+        }
         return Scaffold(
           appBar: AppBar(
-            title: Text(_editando ? 'Editar orçamento' : 'Novo orçamento'),
+            title: Text(
+              criandoRevisao
+                  ? 'Nova revisão'
+                  : _editando
+                  ? 'Editar orçamento'
+                  : 'Novo orçamento',
+            ),
           ),
           body: SafeArea(
-            child: !temClientes
+            child: clientes.isEmpty
                 ? const _SemClientes()
                 : Form(
                     key: _formKey,
@@ -98,7 +141,9 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _editando
+                                    criandoRevisao
+                                        ? 'Ao salvar, você criará a revisão ${anterior!.revisao + 1}. A versão anterior ficará disponível no histórico.'
+                                        : _editando
                                         ? 'Edição de orçamento'
                                         : 'Criação de orçamento',
                                     style: Theme.of(context)
@@ -121,7 +166,9 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Expanded(child: _buildDadosOrcamento()),
+                                        Expanded(
+                                          child: _buildDadosOrcamento(clientes),
+                                        ),
                                         const SizedBox(width: 16),
                                         SizedBox(
                                           width: 340,
@@ -132,7 +179,7 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                   else
                                     Column(
                                       children: [
-                                        _buildDadosOrcamento(),
+                                        _buildDadosOrcamento(clientes),
                                         const SizedBox(height: 16),
                                         _buildResumoOrcamento(),
                                       ],
@@ -163,6 +210,8 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                         label: Text(
                                           _salvando
                                               ? 'Salvando...'
+                                              : criandoRevisao
+                                              ? 'Salvar revisão'
                                               : _editando
                                               ? 'Salvar alterações'
                                               : 'Salvar orçamento',
@@ -216,32 +265,31 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
     _carregouOrcamentoInicial = true;
   }
 
-  void _sincronizarClienteSelecionado(AppState state) {
-    final clienteSelecionadoExiste =
+  Widget _buildDadosOrcamento(Map<String, String> clientes) {
+    final anterior = _anterior;
+    final podeAtualizarContato =
+        anterior?.clienteSnapshot != null &&
+        anterior?.clienteId == _clienteId &&
         _clienteId != null &&
-        state.clientes.any((cliente) => cliente.id == _clienteId);
-    if (clienteSelecionadoExiste) return;
-
-    if (_editando) {
-      _clienteId = null;
-      return;
-    }
-
-    for (final cliente in state.clientes) {
-      if (cliente.id != null) {
-        _clienteId = cliente.id;
-        return;
-      }
-    }
-
-    _clienteId = null;
-  }
-
-  Widget _buildDadosOrcamento() {
+        _state.clientes.any((cliente) => cliente.id == _clienteId);
     return _DadosOrcamento(
-      state: _state,
+      clientes: clientes,
       clienteId: _clienteId,
-      onClienteChanged: (value) => setState(() => _clienteId = value),
+      onClienteChanged: (value) => setState(() {
+        _clienteId = value;
+        _atualizarDadosCliente = false;
+      }),
+      atualizarContato: podeAtualizarContato
+          ? CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _atualizarDadosCliente,
+              title: const Text(
+                'Usar os dados atuais do cadastro nesta versão',
+              ),
+              onChanged: (value) =>
+                  setState(() => _atualizarDadosCliente = value == true),
+            )
+          : null,
       subtotalCentavos: _subtotalCentavos,
       descontoController: _descontoController,
       validadeController: _validadeController,
@@ -316,7 +364,7 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
 
     final state = _state;
     final clienteId = _clienteId;
-    if (clienteId == null || state.clientePorId(clienteId) == null) {
+    if (clienteId == null || !_clientesDisponiveis.containsKey(clienteId)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Selecione um cliente válido.')),
       );
@@ -397,6 +445,7 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
               validadeDias: validadeDias,
               observacoes: observacoes,
               observacoesParaCliente: observacoesParaCliente,
+              atualizarDadosCliente: _atualizarDadosCliente,
             );
 
       if (!context.mounted) return;
@@ -418,7 +467,7 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
 
 class _DadosOrcamento extends StatelessWidget {
   const _DadosOrcamento({
-    required this.state,
+    required this.clientes,
     required this.clienteId,
     required this.onClienteChanged,
     required this.subtotalCentavos,
@@ -427,9 +476,10 @@ class _DadosOrcamento extends StatelessWidget {
     required this.observacoesController,
     required this.observacoesParaClienteController,
     required this.onChanged,
+    this.atualizarContato,
   });
 
-  final AppState state;
+  final Map<String, String> clientes;
   final String? clienteId;
   final ValueChanged<String?> onClienteChanged;
   final BigInt? subtotalCentavos;
@@ -438,6 +488,7 @@ class _DadosOrcamento extends StatelessWidget {
   final TextEditingController observacoesController;
   final TextEditingController observacoesParaClienteController;
   final VoidCallback onChanged;
+  final Widget? atualizarContato;
 
   @override
   Widget build(BuildContext context) {
@@ -459,12 +510,10 @@ class _DadosOrcamento extends StatelessWidget {
               initialValue: clienteId,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Cliente'),
-              items: state.clientes.where((cliente) => cliente.id != null).map((
-                cliente,
-              ) {
+              items: clientes.entries.map((cliente) {
                 return DropdownMenuItem<String>(
-                  value: cliente.id!,
-                  child: Text(cliente.nome, overflow: TextOverflow.ellipsis),
+                  value: cliente.key,
+                  child: Text(cliente.value, overflow: TextOverflow.ellipsis),
                 );
               }).toList(),
               validator: (value) {
@@ -473,6 +522,7 @@ class _DadosOrcamento extends StatelessWidget {
               },
               onChanged: onClienteChanged,
             ),
+            ?atualizarContato,
             const SizedBox(height: 12),
             Row(
               children: [
@@ -686,8 +736,6 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
 
     if (item == null) {
       _escolherPrimeiraOrigem();
-    } else {
-      _limparOrigemInexistente();
     }
   }
 
@@ -705,6 +753,11 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
   Widget build(BuildContext context) {
     final produtos = _state.produtosAtivos;
     final servicos = _state.servicosAtivos;
+    final original = widget.item;
+    final manterOrigem =
+        original != null &&
+        original.tipo == _tipo &&
+        original.origemId == _origemId;
 
     return AlertDialog(
       title: Text(widget.item == null ? 'Adicionar item' : 'Editar item'),
@@ -753,17 +806,25 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                     initialValue: _origemId,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Produto'),
-                    items: produtos.map((produto) {
-                      return DropdownMenuItem<String>(
-                        value: produto.id,
-                        child: Text(
-                          '${produto.codigo ?? produto.nome} • ${produto.categoria}',
-                          overflow: TextOverflow.ellipsis,
+                    items: [
+                      for (final produto in produtos)
+                        DropdownMenuItem<String>(
+                          value: produto.id,
+                          child: Text(
+                            '${produto.codigo ?? produto.nome} • ${produto.categoria}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      );
-                    }).toList(),
+                      if (manterOrigem &&
+                          _origemId != null &&
+                          !produtos.any((produto) => produto.id == _origemId))
+                        DropdownMenuItem(
+                          value: _origemId,
+                          child: const Text('Produto fora do catálogo ativo'),
+                        ),
+                    ],
                     validator: (value) {
-                      if (value == null) {
+                      if (value == null && !manterOrigem) {
                         return 'Selecione um produto.';
                       }
                       return null;
@@ -784,17 +845,25 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                     initialValue: _origemId,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Serviço'),
-                    items: servicos.map((servico) {
-                      return DropdownMenuItem<String>(
-                        value: servico.id,
-                        child: Text(
-                          servico.nome,
-                          overflow: TextOverflow.ellipsis,
+                    items: [
+                      for (final servico in servicos)
+                        DropdownMenuItem<String>(
+                          value: servico.id,
+                          child: Text(
+                            servico.nome,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      );
-                    }).toList(),
+                      if (manterOrigem &&
+                          _origemId != null &&
+                          !servicos.any((servico) => servico.id == _origemId))
+                        DropdownMenuItem(
+                          value: _origemId,
+                          child: const Text('Serviço fora do catálogo ativo'),
+                        ),
+                    ],
                     validator: (value) {
-                      if (value == null) {
+                      if (value == null && !manterOrigem) {
                         return 'Selecione um serviço.';
                       }
                       return null;
@@ -912,16 +981,6 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
         ),
       ],
     );
-  }
-
-  void _limparOrigemInexistente() {
-    if (_tipo == 'produto' &&
-        !_state.produtosAtivos.any((produto) => produto.id == _origemId)) {
-      _origemId = null;
-    } else if (_tipo == 'servico' &&
-        !_state.servicosAtivos.any((servico) => servico.id == _origemId)) {
-      _origemId = null;
-    }
   }
 
   void _escolherPrimeiraOrigem() {

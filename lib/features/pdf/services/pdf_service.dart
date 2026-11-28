@@ -16,15 +16,9 @@ class PdfService {
 
   Future<Uint8List> gerarOrcamento({
     required Orcamento orcamento,
-    required Cliente? cliente,
     PdfPageFormat format = PdfPageFormat.a4,
   }) async {
-    if (orcamento.totalRegistradoCentavos == null ||
-        (orcamento.itens.isNotEmpty && orcamento.requerRevisao)) {
-      throw PdfOrcamentoException(
-        'Os valores históricos precisam de revisão. Confira e salve o orçamento antes de gerar o PDF.',
-      );
-    }
+    validarOrcamento(orcamento);
     final fontes = await _fontes;
     final document = pw.Document(
       theme: pw.ThemeData.withFont(
@@ -47,7 +41,7 @@ class PdfService {
         build: (context) => [
           _cabecalho(orcamento),
           pw.SizedBox(height: 20),
-          ..._dadosCliente(cliente),
+          ..._dadosCliente(orcamento.clienteSnapshot),
           pw.SizedBox(height: 18),
           ..._itens(orcamento),
           pw.SizedBox(height: 16),
@@ -61,25 +55,25 @@ class PdfService {
     return document.save();
   }
 
-  Future<void> visualizarOrcamento({
-    required Orcamento orcamento,
-    required Cliente? cliente,
-  }) async {
+  void validarOrcamento(Orcamento orcamento) {
+    if (orcamento.totalRegistradoCentavos == null ||
+        (orcamento.itens.isNotEmpty && orcamento.requerRevisao)) {
+      throw PdfOrcamentoException(
+        'Os valores históricos precisam de revisão. Confira e salve o orçamento antes de gerar o PDF.',
+      );
+    }
+  }
+
+  Future<void> visualizarOrcamento({required Orcamento orcamento}) async {
     await Printing.layoutPdf(
       name: _nomeArquivo(orcamento),
-      onLayout: (format) => gerarOrcamento(
-        orcamento: orcamento,
-        cliente: cliente,
-        format: format,
-      ),
+      onLayout: (format) =>
+          gerarOrcamento(orcamento: orcamento, format: format),
     );
   }
 
-  Future<void> compartilharOrcamento({
-    required Orcamento orcamento,
-    required Cliente? cliente,
-  }) async {
-    final bytes = await gerarOrcamento(orcamento: orcamento, cliente: cliente);
+  Future<void> compartilharOrcamento({required Orcamento orcamento}) async {
+    final bytes = await gerarOrcamento(orcamento: orcamento);
 
     await Printing.sharePdf(
       bytes: bytes,
@@ -110,28 +104,27 @@ class PdfService {
             _linhaTexto('Data', formatDate(orcamento.dataCriacao)),
             pw.SizedBox(height: 4),
             _linhaTexto('Referência', _referenciaCurta(orcamento.id)),
+            _linhaTexto('Revisão', '${orcamento.revisao}'),
           ],
         ),
       ],
     );
   }
 
-  Iterable<pw.Widget> _dadosCliente(Cliente? cliente) sync* {
+  Iterable<pw.Widget> _dadosCliente(ClienteSnapshot? cliente) sync* {
     yield pw.Text(
       'Dados do cliente',
       style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
     );
     yield pw.SizedBox(height: 8);
-    yield _linhaTexto(
-      'Nome',
-      cliente?.nome ?? 'Cliente removido',
-      paginavel: true,
-    );
-    if (cliente != null) {
-      yield _linhaTexto('Telefone', cliente.telefone, paginavel: true);
-      if (_temTexto(cliente.endereco)) {
-        yield _linhaTexto('Endereço', cliente.endereco!, paginavel: true);
-      }
+    if (cliente == null) {
+      yield pw.Text('Dados originais do cliente não registrados.');
+      return;
+    }
+    yield _linhaTexto('Nome', cliente.nome, paginavel: true);
+    yield _linhaTexto('Telefone', cliente.telefone, paginavel: true);
+    if (_temTexto(cliente.endereco)) {
+      yield _linhaTexto('Endereço', cliente.endereco!, paginavel: true);
     }
   }
 
@@ -205,7 +198,7 @@ class PdfService {
   }
 
   Iterable<pw.Widget> _detalhesFinais(Orcamento orcamento) sync* {
-    final validade = orcamento.dataCriacao.add(
+    final validade = orcamento.dataCriacao?.add(
       Duration(days: orcamento.validadeDias),
     );
 

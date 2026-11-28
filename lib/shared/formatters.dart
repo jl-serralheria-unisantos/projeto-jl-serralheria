@@ -20,8 +20,10 @@ String formatarCentavos(BigInt centavos) {
   return 'R\$ $reais,${digitos.substring(digitos.length - 2)}';
 }
 
-String formatDate(DateTime value) {
-  return DateFormat('dd/MM/yyyy').format(value);
+String formatDate(DateTime? value) {
+  return value == null
+      ? 'Não registrada'
+      : DateFormat('dd/MM/yyyy').format(value);
 }
 
 String quantidadeText(double value) => !value.isFinite
