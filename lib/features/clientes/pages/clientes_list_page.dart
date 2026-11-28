@@ -113,6 +113,7 @@ class _ClientesListPageState extends State<ClientesListPage> {
                                   ),
                                   subtitle: Text(
                                     [
+                                      if (cliente.arquivado) 'Arquivado',
                                       cliente.telefone,
                                       if ((cliente.endereco ?? '').isNotEmpty)
                                         cliente.endereco!,
@@ -129,12 +130,15 @@ class _ClientesListPageState extends State<ClientesListPage> {
                                       if (value == 'edit') {
                                         _abrirFormulario(context, cliente);
                                       }
-                                      if (value == 'delete') {
-                                        _confirmarExclusao(context, cliente);
+                                      if (value == 'archive') {
+                                        _confirmarArquivamento(
+                                          context,
+                                          cliente,
+                                        );
                                       }
                                     },
-                                    itemBuilder: (context) => const [
-                                      PopupMenuItem(
+                                    itemBuilder: (context) => [
+                                      const PopupMenuItem(
                                         value: 'edit',
                                         child: ListTile(
                                           leading: Icon(Icons.edit_outlined),
@@ -142,10 +146,18 @@ class _ClientesListPageState extends State<ClientesListPage> {
                                         ),
                                       ),
                                       PopupMenuItem(
-                                        value: 'delete',
+                                        value: 'archive',
                                         child: ListTile(
-                                          leading: Icon(Icons.delete_outline),
-                                          title: Text('Excluir'),
+                                          leading: Icon(
+                                            cliente.arquivado
+                                                ? Icons.unarchive_outlined
+                                                : Icons.archive_outlined,
+                                          ),
+                                          title: Text(
+                                            cliente.arquivado
+                                                ? 'Reativar'
+                                                : 'Arquivar',
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -242,6 +254,7 @@ class _ClientesListPageState extends State<ClientesListPage> {
             telefone: telefoneController.text.trim(),
             endereco: enderecoController.text.trim(),
             observacoes: observacoesController.text.trim(),
+            arquivado: cliente?.arquivado ?? false,
           );
           await state.salvarCliente(novoCliente);
         },
@@ -254,14 +267,23 @@ class _ClientesListPageState extends State<ClientesListPage> {
     }
   }
 
-  Future<void> _confirmarExclusao(BuildContext context, Cliente cliente) async {
+  Future<void> _confirmarArquivamento(
+    BuildContext context,
+    Cliente cliente,
+  ) async {
     final state = _state;
+    final arquivar = !cliente.arquivado;
+    final acao = arquivar ? 'Arquivar' : 'Reativar';
     final confirmado = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Excluir cliente'),
-          content: Text('Remover ${cliente.nome}?'),
+          title: Text('$acao cliente'),
+          content: Text(
+            arquivar
+                ? '${cliente.nome} sairá das opções de novos orçamentos. Os orçamentos vinculados continuarão disponíveis.'
+                : '${cliente.nome} voltará às opções de novos orçamentos.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -269,7 +291,7 @@ class _ClientesListPageState extends State<ClientesListPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Excluir'),
+              child: Text(acao),
             ),
           ],
         );
@@ -278,17 +300,15 @@ class _ClientesListPageState extends State<ClientesListPage> {
 
     if (confirmado ?? false) {
       try {
-        await state.excluirCliente(cliente.id!);
+        await state.definirArquivamentoCliente(cliente.id!, arquivar);
       } catch (e) {
         if (!context.mounted) return;
-        final erro = e.toString().toLowerCase();
-        final temOrcamentoVinculado =
-            erro.contains('orcamento') || erro.contains('orçamento');
-        final mensagem = temOrcamentoVinculado
-            ? 'Não é possível excluir este cliente porque há orçamento vinculado a ele.'
-            : 'Erro ao excluir cliente: $e';
         final messenger = ScaffoldMessenger.of(context);
-        messenger.showSnackBar(SnackBar(content: Text(mensagem)));
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível alterar o arquivamento: $e'),
+          ),
+        );
       }
     }
   }

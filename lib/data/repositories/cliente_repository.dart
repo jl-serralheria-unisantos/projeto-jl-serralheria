@@ -25,10 +25,12 @@ class ClienteRepository {
     if (cliente.id == null) {
       throw ArgumentError('Cliente sem id não pode ser atualizado.');
     }
-    await _col.doc(cliente.id).update(cliente.toFirestore());
+    // A edição do cadastro não altera seu estado de arquivamento.
+    await _col
+        .doc(cliente.id)
+        .update(cliente.toFirestore()..remove('arquivado'));
   }
 
-  Future<void> excluir(String id) async {
-    await _col.doc(id).delete();
-  }
+  Future<void> definirArquivamento(String id, bool arquivado) =>
+      _col.doc(id).update({'arquivado': arquivado});
 }

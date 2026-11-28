@@ -58,10 +58,7 @@ void main() {
       expect(doc.requerRevisao, isFalse);
       expect(doc.toFirestore()['valor_total'], 0.1 + 0.2);
       expect(
-        (await const PdfService().gerarOrcamento(
-          orcamento: doc,
-          cliente: null,
-        )).isNotEmpty,
+        (await const PdfService().gerarOrcamento(orcamento: doc)).isNotEmpty,
         isTrue,
       );
     },
@@ -83,7 +80,7 @@ void main() {
           bruto,
         );
         await expectLater(
-          const PdfService().gerarOrcamento(orcamento: doc, cliente: null),
+          const PdfService().gerarOrcamento(orcamento: doc),
           throwsStateError,
         );
       }
