@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_state.dart';
+import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
 import '../../../data/models/produto_model.dart';
 import '../../../shared/calculo_orcamento.dart';
@@ -189,6 +190,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
       text: produto?.observacoes ?? '',
     );
     var ativo = produto?.ativo ?? true;
+    final tentativa = TentativaCriacao();
     try {
       await abrirDialogoCadastro(
         context: context,
@@ -315,6 +317,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
           if (valorBase == null) return;
           final novoProduto = Produto(
             id: produto?.id,
+            versaoEdicao: produto?.versaoEdicao ?? 0,
             nome: nomeController.text.trim(),
             codigo: codigoController.text.trim().isEmpty
                 ? null
@@ -325,7 +328,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
             observacoes: observacoesController.text.trim(),
             ativo: ativo,
           );
-          await state.salvarProduto(novoProduto);
+          await state.salvarProduto(novoProduto, tentativa: tentativa);
         },
       );
     } finally {
@@ -367,7 +370,7 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
     );
     if (confirmado ?? false) {
       try {
-        await state.desativarProduto(id);
+        await state.desativarProduto(id, base: produto);
       } catch (e) {
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(

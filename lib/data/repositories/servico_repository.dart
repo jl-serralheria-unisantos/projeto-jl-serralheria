@@ -1,14 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/servico_model.dart';
+import 'gravacoes_firestore.dart';
 
 class ServicoRepository {
   final _col = FirebaseFirestore.instance.collection('servicos');
 
-  Future<String> inserir(Servico servico) async {
-    final doc = await _col.add(servico.toFirestore());
-    return doc.id;
-  }
+  Future<CriacaoConfirmada> inserir(Servico servico, {String? operacaoId}) =>
+      criarCadastro(_col, servico.toFirestore(), operacaoId);
 
   Future<List<Servico>> listarTodos() async {
     final snapshot = await _col.orderBy('nome').get();
@@ -19,8 +18,13 @@ class ServicoRepository {
     if (servico.id == null) {
       throw ArgumentError('Serviço sem id não pode ser atualizado.');
     }
-    await _col.doc(servico.id).update(servico.toFirestore());
+    await atualizarCadastro(
+      _col.doc(servico.id),
+      servico.toFirestore(),
+      servico.versaoEdicao,
+    );
   }
 
-  Future<void> desativar(String id) => _col.doc(id).update({'ativo': false});
+  Future<void> desativar(String id, {int versao = 0}) =>
+      atualizarCadastro(_col.doc(id), {'ativo': false}, versao);
 }

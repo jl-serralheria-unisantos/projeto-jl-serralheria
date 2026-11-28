@@ -1,22 +1,23 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/cliente_model.dart';
+import 'gravacoes_firestore.dart';
 
 class ClienteRepository {
   final _col = FirebaseFirestore.instance.collection('clientes');
 
-  Future<String> inserir(Cliente cliente) async {
-    final doc = await _col.add(cliente.toFirestore());
-    return doc.id;
-  }
+  Future<CriacaoConfirmada> inserir(Cliente cliente, {String? operacaoId}) =>
+      criarCadastro(_col, cliente.toFirestore(), operacaoId);
 
   Future<List<Cliente>> listarTodos() async {
     final snapshot = await _col.orderBy('nome').get();
     return snapshot.docs.map(Cliente.fromFirestore).toList();
   }
 
-  Future<Cliente?> buscarPorId(String id) async {
-    final doc = await _col.doc(id).get();
+  Future<Cliente?> buscarPorId(String id, {bool noServidor = false}) async {
+    final doc = await _col
+        .doc(id)
+        .get(noServidor ? const GetOptions(source: Source.server) : null);
     if (!doc.exists) return null;
     return Cliente.fromFirestore(doc);
   }
@@ -26,11 +27,16 @@ class ClienteRepository {
       throw ArgumentError('Cliente sem id não pode ser atualizado.');
     }
     // A edição do cadastro não altera seu estado de arquivamento.
-    await _col
-        .doc(cliente.id)
-        .update(cliente.toFirestore()..remove('arquivado'));
+    await atualizarCadastro(
+      _col.doc(cliente.id),
+      cliente.toFirestore()..remove('arquivado'),
+      cliente.versaoEdicao,
+    );
   }
 
-  Future<void> definirArquivamento(String id, bool arquivado) =>
-      _col.doc(id).update({'arquivado': arquivado});
+  Future<void> definirArquivamento(
+    String id,
+    bool arquivado, {
+    int versao = 0,
+  }) => atualizarCadastro(_col.doc(id), {'arquivado': arquivado}, versao);
 }

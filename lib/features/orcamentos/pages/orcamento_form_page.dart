@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../../app_state.dart';
+import '../../../data/models/cliente_model.dart';
 import '../../../data/models/orcamento_model.dart';
+import '../../../data/operacoes/criacoes_pendentes.dart';
+import '../../../data/repositories/gravacoes_firestore.dart';
 import '../../../shared/calculo_orcamento.dart';
 import '../../../shared/formatters.dart';
 import 'orcamento_detalhe_page.dart';
@@ -27,18 +30,26 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
   final _observacoesParaClienteController = TextEditingController();
 
   final List<OrcamentoItem> _itens = [];
+  final _tentativa = TentativaCriacao();
   int _tempItemId = -1;
   String? _clienteId;
   bool _salvando = false;
+  bool _resultadoDesconhecido = false;
   bool _carregouOrcamentoInicial = false;
   bool _atualizarDadosCliente = false;
+  bool _selecionouClienteInicial = false;
+  Orcamento? _anterior;
+  ClienteSnapshot? _contatoExibido;
+  MotivoGravacao? _conflito;
   late AppState _state;
 
   bool get _editando => widget.orcamentoId != null;
-  Orcamento? get _anterior => switch (widget.orcamentoId) {
-    final String id => _state.orcamentoPorId(id),
-    _ => null,
-  };
+  ClienteSnapshot? _contatoDoCadastro(String? id) {
+    final cliente = _state.clientes
+        .where((cliente) => cliente.id == id)
+        .firstOrNull;
+    return cliente == null ? null : ClienteSnapshot.deCadastro(cliente);
+  }
 
   Map<String, String> get _clientesDisponiveis {
     final anterior = _anterior;
@@ -111,8 +122,13 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
         }
         final criandoRevisao = anterior?.conteudoProtegido ?? false;
         final clientes = _clientesDisponiveis;
-        if (!clientes.containsKey(_clienteId)) {
-          _clienteId = _editando ? null : clientes.keys.firstOrNull;
+        if (!_editando && !_selecionouClienteInicial && clientes.isNotEmpty) {
+          _selecionouClienteInicial = true;
+          _clienteId = clientes.keys.first;
+          _contatoExibido = _contatoDoCadastro(_clienteId);
+        } else if (!clientes.containsKey(_clienteId)) {
+          _clienteId = null;
+          _contatoExibido = null;
         }
         return Scaffold(
           appBar: AppBar(
@@ -199,11 +215,16 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                       TextButton(
                                         onPressed: () =>
                                             Navigator.of(context).pop(),
-                                        child: const Text('Cancelar'),
+                                        child: Text(
+                                          _salvando || _resultadoDesconhecido
+                                              ? 'Sair e aguardar'
+                                              : 'Cancelar',
+                                        ),
                                       ),
                                       const SizedBox(width: 8),
                                       FilledButton.icon(
-                                        onPressed: _salvando
+                                        onPressed:
+                                            _salvando || _conflito != null
                                             ? null
                                             : () => _salvar(context),
                                         icon: const Icon(Icons.save_outlined),
@@ -219,6 +240,15 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                       ),
                                     ],
                                   ),
+                                  if (_conflito != null)
+                                    TextButton(
+                                      onPressed: _salvando
+                                          ? null
+                                          : _recarregarParaConferencia,
+                                      child: const Text(
+                                        'Recarregar para conferência',
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -240,7 +270,10 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
     final orcamento = _state.orcamentoPorId(orcamentoId);
     if (orcamento == null) return;
 
+    _anterior = orcamento;
     _clienteId = orcamento.clienteId;
+    _contatoExibido =
+        orcamento.clienteSnapshot ?? _contatoDoCadastro(_clienteId);
     _descontoController.text = decimalText(orcamento.desconto);
     _validadeController.text = '${orcamento.validadeDias}';
     _observacoesController.text = orcamento.observacoes;
@@ -278,7 +311,11 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
       onClienteChanged: (value) => setState(() {
         _clienteId = value;
         _atualizarDadosCliente = false;
+        _contatoExibido = value == anterior?.clienteId
+            ? anterior?.clienteSnapshot ?? _contatoDoCadastro(value)
+            : _contatoDoCadastro(value);
       }),
+      contato: _contatoExibido,
       atualizarContato: podeAtualizarContato
           ? CheckboxListTile(
               contentPadding: EdgeInsets.zero,
@@ -286,8 +323,12 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
               title: const Text(
                 'Usar os dados atuais do cadastro nesta versão',
               ),
-              onChanged: (value) =>
-                  setState(() => _atualizarDadosCliente = value == true),
+              onChanged: (value) => setState(() {
+                _atualizarDadosCliente = value == true;
+                _contatoExibido = _atualizarDadosCliente
+                    ? _contatoDoCadastro(_clienteId)
+                    : anterior?.clienteSnapshot;
+              }),
             )
           : null,
       subtotalCentavos: _subtotalCentavos,
@@ -350,7 +391,7 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
   }
 
   Future<void> _salvar(BuildContext context) async {
-    if (_salvando) return;
+    if (_salvando || _conflito != null) return;
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     if (_itens.isEmpty) {
@@ -395,9 +436,8 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
     final observacoesParaCliente = _observacoesParaClienteController.text
         .trim();
 
-    final anterior = widget.orcamentoId == null
-        ? null
-        : state.orcamentoPorId(widget.orcamentoId!);
+    final anterior = _anterior;
+    final contatoConferido = _contatoExibido;
     final novoTotal = CalculoOrcamento.total(_subtotalCentavos!, desconto);
     setState(() => _salvando = true);
     try {
@@ -436,6 +476,8 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
               validadeDias: validadeDias,
               observacoes: observacoes,
               observacoesParaCliente: observacoesParaCliente,
+              tentativa: _tentativa,
+              contatoConferido: contatoConferido,
             )
           : await state.atualizarOrcamento(
               id: widget.orcamentoId!,
@@ -446,6 +488,9 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
               observacoes: observacoes,
               observacoesParaCliente: observacoesParaCliente,
               atualizarDadosCliente: _atualizarDadosCliente,
+              base: anterior,
+              tentativa: _tentativa,
+              contatoConferido: contatoConferido,
             );
 
       if (!context.mounted) return;
@@ -457,11 +502,110 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
       );
     } catch (e) {
       if (!context.mounted) return;
-      setState(() => _salvando = false);
+      setState(() {
+        _salvando = false;
+        if (e is ResultadoDesconhecido) _resultadoDesconhecido = true;
+        if (e is GravacaoRejeitada &&
+            (e.motivo == MotivoGravacao.conflito ||
+                e.motivo == MotivoGravacao.clienteArquivado ||
+                e.motivo == MotivoGravacao.contatoAlterado)) {
+          _conflito = e.motivo;
+        }
+      });
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Erro ao salvar orçamento: $e')));
     }
+  }
+
+  Future<void> _recarregarParaConferencia() async {
+    final conflito = _conflito;
+    if (conflito == null || _salvando) return;
+    setState(() => _salvando = true);
+    try {
+      final id = widget.orcamentoId;
+      final conferirOrcamento =
+          conflito == MotivoGravacao.conflito && id != null;
+      Orcamento? atual;
+      if (conferirOrcamento) {
+        await _state.recarregarOrcamentoParaEmissao(id);
+        atual = _state.orcamentoPorId(id);
+        if (!mounted) return;
+        if (atual == null || !atual.vigente) {
+          _mensagemConferencia(
+            'Abra a revisão vigente. O rascunho digitado permanece neste formulário.',
+          );
+          return;
+        }
+      }
+      final clienteId = _clienteId;
+      final cliente = !conferirOrcamento && clienteId != null
+          ? await _state.recarregarClienteDaProposta(clienteId)
+          : null;
+      if (!mounted) return;
+      if (!conferirOrcamento &&
+          (cliente == null ||
+              (cliente.arquivado && cliente.id != _anterior?.clienteId))) {
+        setState(() {
+          _clienteId = null;
+          _contatoExibido = null;
+          _conflito = null;
+        });
+        _mensagemConferencia('Selecione um cliente ativo para continuar.');
+        return;
+      }
+      final texto = atual == null
+          ? [cliente!.nome, cliente.telefone, ?cliente.endereco].join('\n')
+          : [
+              'Revisão ${atual.revisao} • ${atual.status} • ${formatMoney(atual.valorFinal)}',
+              'Desconto ${formatMoney(atual.desconto)} • Validade ${atual.validadeDias} dias',
+              atual.clienteSnapshot?.nome ?? 'Contato histórico não registrado',
+              ?atual.clienteSnapshot?.telefone,
+              ?atual.clienteSnapshot?.endereco,
+              for (final item in atual.itens)
+                '${item.descricao} • ${quantidadeText(item.quantidade)} ${item.unidade} × ${formatMoney(item.valorUnitario)}'
+                    '${item.detalhesParaCliente == null ? '' : '\n${item.detalhesParaCliente}'}'
+                    '${item.observacoes == null ? '' : '\n${item.observacoes}'}',
+              atual.observacoesParaCliente,
+              atual.observacoes,
+            ].where((linha) => linha.isNotEmpty).join('\n');
+      final conferido = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Confira os dados do servidor'),
+          content: SingleChildScrollView(child: Text(texto)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Voltar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Usar dados conferidos'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || conferido != true) return;
+      setState(() {
+        if (atual != null) _anterior = atual;
+        if (cliente != null) {
+          _contatoExibido = ClienteSnapshot.deCadastro(cliente);
+        }
+        _conflito = null;
+      });
+      _mensagemConferencia(
+        'Revise o rascunho preservado e salve quando estiver pronto.',
+      );
+    } catch (erro) {
+      if (mounted) _mensagemConferencia('Não foi possível recarregar. $erro');
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
+  }
+
+  void _mensagemConferencia(String texto) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 }
 
@@ -477,6 +621,7 @@ class _DadosOrcamento extends StatelessWidget {
     required this.observacoesParaClienteController,
     required this.onChanged,
     this.atualizarContato,
+    this.contato,
   });
 
   final Map<String, String> clientes;
@@ -489,6 +634,7 @@ class _DadosOrcamento extends StatelessWidget {
   final TextEditingController observacoesParaClienteController;
   final VoidCallback onChanged;
   final Widget? atualizarContato;
+  final ClienteSnapshot? contato;
 
   @override
   Widget build(BuildContext context) {
@@ -523,6 +669,14 @@ class _DadosOrcamento extends StatelessWidget {
               onChanged: onClienteChanged,
             ),
             ?atualizarContato,
+            if (contato case final cliente?)
+              Text(
+                [
+                  cliente.nome,
+                  cliente.telefone,
+                  ?cliente.endereco,
+                ].where((texto) => texto.isNotEmpty).join(' • '),
+              ),
             const SizedBox(height: 12),
             Row(
               children: [

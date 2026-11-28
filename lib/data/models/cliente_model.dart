@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Cliente {
   final String? id;
+  final int versaoEdicao;
   final String nome;
   final String telefone;
   final String? endereco;
@@ -10,6 +11,7 @@ class Cliente {
 
   Cliente({
     this.id,
+    this.versaoEdicao = 0,
     required this.nome,
     required this.telefone,
     this.endereco,
@@ -33,6 +35,7 @@ class Cliente {
   factory Cliente.fromMap(String id, Map<String, dynamic> map) {
     return Cliente(
       id: id,
+      versaoEdicao: (map['versao_edicao'] as int?) ?? 0,
       nome: _stringValue(map['nome'], fallback: 'Cliente sem nome'),
       telefone: _stringValue(map['telefone']),
       endereco: _optionalString(map['endereco']),
@@ -57,6 +60,12 @@ class ClienteSnapshot {
   final String nome;
   final String telefone;
   final String? endereco;
+
+  bool mesmoContato(ClienteSnapshot? outro) =>
+      outro != null &&
+      nome == outro.nome &&
+      telefone == outro.telefone &&
+      (endereco ?? '') == (outro.endereco ?? '');
 
   Map<String, dynamic> toMap() => {
     'nome': nome,

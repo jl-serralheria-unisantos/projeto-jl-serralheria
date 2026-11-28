@@ -4,6 +4,7 @@ import 'campo_monetario.dart';
 
 class Servico {
   final String? id;
+  final int versaoEdicao;
   final String nome;
   final String unidade;
   final CampoMonetario _preco;
@@ -13,6 +14,7 @@ class Servico {
 
   Servico({
     this.id,
+    this.versaoEdicao = 0,
     required this.nome,
     required this.unidade,
     required double valorBase,
@@ -35,6 +37,7 @@ class Servico {
 
   Servico.fromMap(String documentId, Map<String, dynamic> map)
     : id = documentId,
+      versaoEdicao = (map['versao_edicao'] as int?) ?? 0,
       nome = _stringValue(map['nome'], fallback: 'Serviço sem nome'),
       unidade = _stringValue(map['unidade'], fallback: 'serviço'),
       _preco = CampoMonetario.ler(map, 'valor_base'),

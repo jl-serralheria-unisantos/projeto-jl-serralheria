@@ -7,6 +7,7 @@ import '../../shared/calculo_orcamento.dart';
 
 class Orcamento {
   final String? id;
+  final int versaoEdicao;
   final String clienteId;
   final DateTime? dataCriacao;
   final String status;
@@ -35,6 +36,7 @@ class Orcamento {
 
   Orcamento({
     this.id,
+    this.versaoEdicao = 0,
     required this.clienteId,
     required this.dataCriacao,
     this.status = 'em_aberto',
@@ -54,6 +56,7 @@ class Orcamento {
 
   Orcamento._({
     this.id,
+    this.versaoEdicao = 0,
     required this.clienteId,
     required this.dataCriacao,
     this.status = 'em_aberto',
@@ -99,6 +102,13 @@ class Orcamento {
     }
     return true;
   }
+
+  bool mesmaEdicao(Orcamento outro) =>
+      mesmoConteudoComercial(outro) &&
+      observacoes == outro.observacoes &&
+      itens.indexed.every(
+        (item) => item.$2.observacoes == outro.itens[item.$1].observacoes,
+      );
 
   Object get _dadosComerciais => (
     id,
@@ -165,6 +175,7 @@ class Orcamento {
     final desconto = _doubleValue(map['desconto']);
     return Orcamento._(
       id: id,
+      versaoEdicao: (map['versao_edicao'] as int?) ?? 0,
       clienteId: _stringValue(map['cliente_id']),
       dataCriacao: _optionalDate(map['data_criacao']),
       status: _statusValue(map['status']),
@@ -196,6 +207,7 @@ class Orcamento {
 
   Orcamento copyWith({
     String? id,
+    int? versaoEdicao,
     String? clienteId,
     DateTime? dataCriacao,
     String? status,
@@ -211,6 +223,7 @@ class Orcamento {
   }) {
     return Orcamento._(
       id: id ?? this.id,
+      versaoEdicao: versaoEdicao ?? this.versaoEdicao,
       clienteId: clienteId ?? this.clienteId,
       dataCriacao: dataCriacao ?? this.dataCriacao,
       status: status ?? this.status,
