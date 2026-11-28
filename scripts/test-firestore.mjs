@@ -90,7 +90,9 @@ const itens = {arrayValue: {values: [mapa({
   descricao: texto('Peça de teste'), quantidade: inteiro(1),
   valor_unitario: inteiro(100), tipo: texto('manual'), unidade: texto('un'),
 })]}};
-const snapshot = mapa({nome: texto('Cliente fictício'), telefone: texto('0000'), endereco: {nullValue: null}});
+const snapshot = mapa({
+  nome: texto('Cliente fictício'), telefone: texto('0000'), endereco: texto('Rua de teste'),
+});
 const proposta = {
   cliente_id: texto(id), cliente_snapshot: snapshot, data_criacao: agora,
   valor_total: inteiro(100), desconto: inteiro(0), status: texto('em_aberto'),
@@ -109,17 +111,38 @@ async function firestoreRequest(method, path, token, expected, body) {
 }
 
 const ler = (path, token, status = 200) => firestoreRequest('GET', path, token, status);
-const gravar = (path, token, fields, status = 200) =>
-  firestoreRequest('PATCH', path, token, status, {fields});
 const remover = (path, token, status) => firestoreRequest('DELETE', path, token, status);
+const versoes = new Map();
+const idCurto = (path) => path.split('/').at(-1);
+const versionado = (path, fields) => ({
+  operacao_criacao: texto(idCurto(path)), identidade_criacao: texto('a'.repeat(64)),
+  versao_edicao: inteiro(1), ...fields,
+});
+const gravar = (path, credencial, fields, status = 200) =>
+  credencial === 'owner'
+    ? firestoreRequest('PATCH', path, credencial, status, {fields})
+    : gravarLote(credencial, status, criar(path, fields));
 const alterar = (path, fields, fieldPaths = Object.keys(fields)) => ({
-  update: {name: raiz + '/' + path, fields}, updateMask: {fieldPaths},
+  update: {
+    name: raiz + '/' + path,
+    fields: {versao_edicao: inteiro((versoes.get(path) ?? 0) + 1), ...fields},
+  },
+  updateMask: {fieldPaths: [...new Set([...fieldPaths, 'versao_edicao'])]},
+  currentDocument: {exists: true},
 });
 const criar = (path, fields) => ({
-  update: {name: raiz + '/' + path, fields}, currentDocument: {exists: false},
+  update: {name: raiz + '/' + path, fields: versionado(path, fields)},
+  currentDocument: {exists: false},
 });
-const gravarLote = (token, status, ...writes) =>
-  firestoreRequest('POST', ':commit', token, status, {writes});
+async function gravarLote(token, status, ...writes) {
+  const resultados = await firestoreRequest('POST', ':commit', token, status, {writes});
+  if (status === 200) {
+    for (const {update} of writes) {
+      versoes.set(update.name.slice(raiz.length + 1), Number(update.fields.versao_edicao.integerValue));
+    }
+  }
+  return resultados;
+}
 
 const colecoes = [cliente, produto, servico, original];
 const token = login.idToken;
@@ -155,20 +178,56 @@ try {
   assert.equal((await ler(legado, token)).fields.valor_total.stringValue, '100,00');
 
   for (const [path, campo] of [[cliente, 'arquivado'], [produto, 'ativo'], [servico, 'ativo']]) {
-    await gravar(path, token, {nome: texto('Cadastro fictício')});
+    const cadastroInicial = path === cliente
+      ? {...snapshot.mapValue.fields, endereco: texto('  Rua de teste  ')}
+      : {nome: texto('Cadastro fictício')};
+    await gravar(path, token, cadastroInicial);
     for (const valor of [true, false, true]) {
       await gravarLote(token, 200, alterar(path, {[campo]: booleano(valor)}));
       const cadastro = (await ler(path, token)).fields;
       assert.equal(cadastro[campo].booleanValue, valor);
-      assert.equal(cadastro.nome.stringValue, 'Cadastro fictício');
+      assert.deepEqual(cadastro.nome, cadastroInicial.nome);
     }
     await remover(path, token, 403);
   }
 
+  const novo = `orcamentos/${id}-validacoes`;
+  await gravar(novo, token, proposta, 403);
+  await gravarLote(token, 200, alterar(cliente, {arquivado: booleano(false)}));
+  await gravarLote(token, 403, criar(novo, proposta), alterar(cliente, {arquivado: booleano(true)}));
+  await gravar(novo, token, {...proposta, cliente_id: texto('ausente')}, 403);
+  await gravar(novo, token, {...proposta, cliente_snapshot: mapa({nome: texto('Desatualizado'), telefone: texto('0000')})}, 403);
+  await gravarLote(token, 403, alterar(cliente, {operacao_criacao: texto('outra')}));
+  await gravarLote(token, 403, alterar(cliente, {identidade_criacao: texto('b'.repeat(64))}));
+  await gravarLote(token, 403, alterar(cliente, {}, ['identidade_criacao']));
+  const clienteInvalido = 'clientes/' + id + '-identidade-invalida';
+  await gravar(clienteInvalido, token, {nome: texto('Fictício'), identidade_criacao: texto('invalida')}, 403);
+  await gravarLote(token, 403, alterar(produto, {versao_edicao: inteiro(1), ativo: booleano(false)}));
+  await gravarLote(token, 403, {
+    update: {name: raiz + '/' + servico, fields: {ativo: booleano(false)}},
+    updateMask: {fieldPaths: ['ativo']},
+  });
   await gravar(original, token, proposta);
   await gravar(rascunho, token, proposta);
-  await remover(rascunho, token, 200);
+  await remover(rascunho, token, 403);
+  const recibo = versionado(rascunho, {excluido: booleano(true)});
+  recibo.versao_edicao = inteiro(2);
+  await gravarLote(token, 200, {
+    update: {name: raiz + '/' + rascunho, fields: recibo},
+    currentDocument: {exists: true},
+  });
+  assert.deepEqual((await ler(rascunho, token)).fields, recibo);
+  await gravarLote(token, 403, alterar(rascunho, {identidade_criacao: texto('b'.repeat(64))}));
+  await remover(rascunho, token, 403);
+  await gravar(novo, token, {...proposta, cliente_snapshot: mapa({nome: texto('Errado'), telefone: texto('0000')})}, 403);
+  await gravarLote(token, 403, {
+    update: {name: raiz + '/' + rascunho, fields: versionado(rascunho, proposta)},
+  });
+  await gravarLote(token, 200, alterar(cliente, {arquivado: booleano(true)}));
   await gravarLote(token, 200, alterar(original, {observacoes_para_cliente: texto('Revisada antes da emissão')}));
+  const outroCliente = `clientes/${id}-outro`;
+  await gravar(outroCliente, token, {...snapshot.mapValue.fields, arquivado: booleano(true)});
+  await gravarLote(token, 403, alterar(original, {cliente_id: texto(idCurto(outroCliente))}));
   await gravarLote(token, 200, alterar(original, {}, ['observacoes_para_cliente']));
   await gravarLote(token, 200, alterar(original, {emitido_em: agora}));
 
@@ -197,7 +256,6 @@ try {
   }
   await gravarLote(token, 403, alterar(original, {status: texto('desconhecido')}));
 
-  const idCurto = (path) => path.split('/').at(-1);
   const novaVersao = (path, anterior, numero) => criar(path, {
     ...proposta, revisao: inteiro(numero), revisao_anterior_id: texto(idCurto(anterior)),
   });
@@ -213,6 +271,7 @@ try {
   await gravarLote(token, 200, novaVersao(revisao2, original, 2), substituir(original, revisao2));
   assert.deepEqual((await ler(original, token)).fields, {
     ...antesDaRevisao, substituido_por_id: texto(idCurto(revisao2)),
+    versao_edicao: inteiro(versoes.get(original)),
   });
   assert.equal((await ler(revisao2, token)).fields.revisao_anterior_id.stringValue, idCurto(original));
   await remover(revisao2, token, 403);
@@ -244,4 +303,4 @@ try {
 }
 const hash = createHash('sha256').update(bytes).digest('hex');
 await writeFile(candidatePath + '.sha256', hash + '\n');
-console.log('OK: autorização, arquivamento, histórico protegido e revisão atômica. SHA-256:', hash);
+console.log('OK: autorização, histórico, revisões, vínculo ativo, versão e recibo de exclusão. SHA-256:', hash);
