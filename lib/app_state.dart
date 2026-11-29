@@ -216,7 +216,7 @@ class AppState extends ChangeNotifier {
   ResumoPropostas get resumoEmPropostas {
     final cadeias = _cadeias;
     final carga = cargaDe(ColecaoDados.orcamentos);
-    final disponivel = carga.temDados || orcamentos.isNotEmpty;
+    final disponivel = carga.temDados;
     final cache = _resumoCache;
     if (cache != null &&
         cache.disponivel == disponivel &&

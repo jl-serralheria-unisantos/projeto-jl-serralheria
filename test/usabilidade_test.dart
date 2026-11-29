@@ -8,6 +8,7 @@ import 'package:projeto_jl_serralheria/data/models/produto_model.dart';
 import 'package:projeto_jl_serralheria/data/models/servico_model.dart';
 import 'package:projeto_jl_serralheria/data/operacoes/criacoes_pendentes.dart';
 import 'package:projeto_jl_serralheria/data/repositories/cliente_repository.dart';
+import 'package:projeto_jl_serralheria/data/repositories/gravacoes_firestore.dart';
 import 'package:projeto_jl_serralheria/data/repositories/orcamento_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/produto_repository.dart';
 import 'package:projeto_jl_serralheria/data/repositories/servico_repository.dart';
@@ -101,6 +102,16 @@ class _Orcamentos extends Fake implements OrcamentoRepository {
   Future<List<Orcamento>> listarTodos() async {
     if (indisponivel) throw StateError('Indisponível');
     return dados;
+  }
+
+  @override
+  Future<CriacaoConfirmada> inserir(
+    Orcamento orcamento, {
+    String? operacaoId,
+  }) async {
+    final id = operacaoId!;
+    dados = [...dados, orcamento.copyWith(id: id, versaoEdicao: 1)];
+    return CriacaoConfirmada(id);
   }
 }
 
@@ -311,6 +322,75 @@ void main() {
       );
     },
   );
+
+  for (final (nome, tela) in [
+    ('painel', HomePage(onSignOut: () async {})),
+    ('lista de orçamentos', const OrcamentosListPage()),
+  ]) {
+    testWidgets('total exige leitura completa em $nome', (tester) async {
+      final orcamentos = _Orcamentos()..indisponivel = true;
+      final estado = _estado(orcamentos: orcamentos);
+      addTearDown(estado.dispose);
+      await estado.carregarTudo();
+      await tester.pumpWidget(_tela(estado, tela));
+      await tester.pumpAndSettle();
+
+      expect(estado.podeCriarOrcamento, isTrue);
+      expect(find.text('Total indisponível'), findsOneWidget);
+      final antesDeCriar = estado.resumoEmPropostas;
+      final id = await estado.salvarOrcamento(
+        clienteId: _cliente.id!,
+        itens: const [
+          OrcamentoItem(
+            id: 1,
+            tipo: 'manual',
+            descricao: 'Instalação fictícia',
+            quantidade: 2,
+            unidade: 'un',
+            valorUnitario: 25,
+          ),
+        ],
+        desconto: 0,
+        validadeDias: 7,
+        observacoes: '',
+      );
+      await tester.pumpAndSettle();
+
+      expect(estado.orcamentos.single.id, id);
+      expect(estado.cargaDe(ColecaoDados.orcamentos).temDados, isFalse);
+      final aposCriar = estado.resumoEmPropostas;
+      expect(aposCriar, isNot(same(antesDeCriar)));
+      expect(aposCriar.disponivel, isFalse);
+      expect(aposCriar.valorFormatado, '—');
+      expect(find.text('Total indisponível'), findsOneWidget);
+      expect(find.text('Em propostas'), findsNothing);
+
+      orcamentos.indisponivel = false;
+      await estado.tentarColecao(ColecaoDados.orcamentos);
+      await tester.pumpAndSettle();
+
+      final completo = estado.resumoEmPropostas;
+      expect(completo.disponivel, isTrue);
+      expect(completo.centavos, BigInt.from(16505025));
+      expect(completo.conhecidos, 2);
+      expect(estado.resumoEmPropostas, same(completo));
+      expect(find.text('Em propostas'), findsOneWidget);
+      expect(find.text(completo.valorFormatado), findsWidgets);
+
+      orcamentos.indisponivel = true;
+      await estado.tentarColecao(ColecaoDados.orcamentos);
+      await tester.pumpAndSettle();
+
+      final desatualizado = estado.resumoEmPropostas;
+      expect(desatualizado, isNot(same(completo)));
+      expect(desatualizado.disponivel, isTrue);
+      expect(desatualizado.desatualizado, isTrue);
+      expect(desatualizado.centavos, completo.centavos);
+      expect(find.text('Último total conhecido'), findsOneWidget);
+      expect(find.text(completo.valorFormatado), findsWidgets);
+      expect(find.text('Total indisponível'), findsNothing);
+    });
+  }
 
   testWidgets('coleção indisponível não exibe contagens vazias', (
     tester,
