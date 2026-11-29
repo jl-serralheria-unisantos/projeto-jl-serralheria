@@ -222,26 +222,8 @@ Antes de considerar a entrega pronta, testar:
 
 ## Geração de APK para Android
 
-Para gerar um APK de teste:
+Consulte o [guia de entrega Android v1.0.0](docs/entrega-android.md) para configurar a assinatura release, compilar com a conta correta, verificar o APK e instalar ou atualizar o aplicativo.
 
-```bash
-flutter clean
-flutter pub get
-flutter analyze
-flutter build apk --dart-define-from-file=.env.owner.json
-```
-
-O APK será gerado normalmente em:
-
-```text
-build/app/outputs/flutter-apk/app-release.apk
-```
-
-Para gerar APKs separados por arquitetura:
-
-```bash
-flutter build apk --split-per-abi --dart-define-from-file=.env.owner.json
-```
 ## Status atual
 
 O projeto está na fase de integração final das funcionalidades principais:
