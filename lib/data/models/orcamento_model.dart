@@ -1,3 +1,5 @@
+import 'versao_edicao.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../shared/formatters.dart';
@@ -26,11 +28,20 @@ class Orcamento {
   final String? revisaoAnteriorId;
   final String? substituidoPorId;
   final bool metadadosRevisaoValidos;
+  final List<String> problemasHistoricos;
+  bool get historicoInconsistente =>
+      problemasHistoricos.isNotEmpty || !metadadosRevisaoValidos;
+  bool get statusConhecido => _statusConhecidos.contains(status);
+  late final bool valoresParaRevisar =
+      totalRegistradoCentavos == null || (itens.isNotEmpty && requerRevisao);
 
   bool get vigente => substituidoPorId == null;
   // Versões antigas em aberto também podiam ter sido compartilhadas.
   bool get conteudoProtegido =>
-      emitidoEm != null || status != 'em_aberto' || clienteSnapshot == null;
+      historicoInconsistente ||
+      emitidoEm != null ||
+      status != 'em_aberto' ||
+      clienteSnapshot == null;
   bool get podeExcluir =>
       vigente && !conteudoProtegido && revisaoAnteriorId == null;
 
@@ -45,13 +56,15 @@ class Orcamento {
     this.observacoes = '',
     this.observacoesParaCliente = '',
     this.validadeDias = 7,
-    this.itens = const [],
+    List<ItemOrcamentoEmbutido> itens = const [],
     this.clienteSnapshot,
     this.emitidoEm,
     this.revisao = 1,
     this.revisaoAnteriorId,
     this.substituidoPorId,
-  }) : metadadosRevisaoValidos = true,
+  }) : itens = List.unmodifiable(itens),
+       metadadosRevisaoValidos = true,
+       problemasHistoricos = const [],
        _total = CampoMonetario.novo(valorTotal);
 
   Orcamento._({
@@ -65,14 +78,16 @@ class Orcamento {
     this.observacoes = '',
     this.observacoesParaCliente = '',
     this.validadeDias = 7,
-    this.itens = const [],
+    List<ItemOrcamentoEmbutido> itens = const [],
     this.clienteSnapshot,
     this.emitidoEm,
     this.revisao = 1,
     this.revisaoAnteriorId,
     this.substituidoPorId,
     required this.metadadosRevisaoValidos,
-  }) : _total = total;
+    required this.problemasHistoricos,
+  }) : itens = List.unmodifiable(itens),
+       _total = total;
 
   BigInt get subtotalCentavos =>
       CalculoOrcamento.somar(itens.map((i) => i.subtotalCentavos));
@@ -172,18 +187,56 @@ class Orcamento {
 
   factory Orcamento.fromMap(String id, Map<String, dynamic> map) {
     final itens = _itemList(map['itens']);
-    final desconto = _doubleValue(map['desconto']);
+
+    final desconto = map.containsKey('desconto')
+        ? _doubleValue(map['desconto'], fallback: double.nan)
+        : 0.0;
+    final status = _statusValue(map);
+    final versao = lerVersaoEdicao(map);
+    final itensBrutos = map['itens'];
+    final snapshot = ClienteSnapshot.ler(map['cliente_snapshot']);
+    final problemas = <String>[
+      if (!_statusConhecidos.contains(status)) 'Status não reconhecido',
+      if (versao < 0) 'Versão técnica inválida',
+      if (map['cliente_snapshot'] != null && snapshot == null)
+        'Dados originais do cliente inválidos',
+      if (map['cliente_id'] != null && map['cliente_id'] is! String)
+        'Identificação do cliente inválida',
+      if (map['observacoes_para_cliente'] != null &&
+          map['observacoes_para_cliente'] is! String)
+        'Observações para o cliente ilegíveis',
+      if (map['emitido_em'] != null && _optionalDate(map['emitido_em']) == null)
+        'Registro de emissão inválido',
+      if (map.containsKey('itens') &&
+          (itensBrutos is! List || itensBrutos.length != itens.length))
+        'Há itens do registro original que não puderam ser lidos',
+      if (itens.any((i) => !_tiposConhecidos.contains(i.tipo)))
+        'Há itens com tipo não reconhecido',
+      if (itens.any(
+        (i) =>
+            !CalculoOrcamento.quantidadeValida(i.quantidade) ||
+            !CalculoOrcamento.valorValido(i.valorUnitario),
+      ))
+        'Há itens com quantidade ou preço inválido',
+      if (!desconto.isFinite || desconto < 0) 'Desconto inválido',
+      if (map.containsKey('validade_dias') &&
+          _positiveInt(map['validade_dias'], fallback: 0) == 0)
+        'Validade inválida',
+    ];
     return Orcamento._(
       id: id,
-      versaoEdicao: (map['versao_edicao'] as int?) ?? 0,
+      versaoEdicao: versao,
       clienteId: _stringValue(map['cliente_id']),
       dataCriacao: _optionalDate(map['data_criacao']),
-      status: _statusValue(map['status']),
+      status: status,
+      problemasHistoricos: List.unmodifiable(problemas),
       desconto: desconto,
       total: CampoMonetario.ler(
         map,
         'valor_total',
-        seAusente: () => _calcularValorFinal(itens, desconto),
+        seAusente: () => problemas.isEmpty
+            ? _calcularValorFinal(itens, desconto)
+            : double.nan,
       ),
       observacoes: _stringValue(map['observacoes']),
       observacoesParaCliente: switch (map['observacoes_para_cliente']) {
@@ -192,7 +245,7 @@ class Orcamento {
       },
       validadeDias: _positiveInt(map['validade_dias'], fallback: 7),
       itens: itens,
-      clienteSnapshot: ClienteSnapshot.ler(map['cliente_snapshot']),
+      clienteSnapshot: snapshot,
       emitidoEm: _optionalDate(map['emitido_em']),
       revisao: _positiveInt(map['revisao'], fallback: 1),
       revisaoAnteriorId: _optionalString(map['revisao_anterior_id']),
@@ -242,6 +295,7 @@ class Orcamento {
       revisaoAnteriorId: revisaoAnteriorId,
       substituidoPorId: substituidoPorId ?? this.substituidoPorId,
       metadadosRevisaoValidos: metadadosRevisaoValidos,
+      problemasHistoricos: problemasHistoricos,
     );
   }
 }
@@ -299,7 +353,7 @@ class ItemOrcamentoEmbutido {
 
   factory ItemOrcamentoEmbutido.fromMap(Map<String, dynamic> map) {
     return ItemOrcamentoEmbutido(
-      tipo: _tipoItemValue(map['tipo']),
+      tipo: map.containsKey('tipo') ? _tipoItemValue(map['tipo']) : 'manual',
       origemId: _optionalString(map['origem_id']),
       descricao: _stringValue(map['descricao'], fallback: 'Item sem descrição'),
       quantidade: _doubleValue(map['quantidade'], fallback: double.nan),
@@ -362,26 +416,25 @@ double _doubleValue(Object? value, {double fallback = 0}) {
 
 int _positiveInt(Object? value, {required int fallback}) {
   int? parsed;
-  if (value is num) parsed = value.toInt();
+  if (value is num && value.isFinite && value == value.truncateToDouble()) {
+    parsed = value.toInt();
+  }
   if (value is String) parsed = int.tryParse(value.trim());
   if (parsed == null || parsed <= 0) return fallback;
   return parsed;
 }
 
-String _statusValue(Object? value) {
-  const validStatuses = {'em_aberto', 'enviado', 'aprovado', 'recusado'};
-  final status = _stringValue(
-    value,
-    fallback: 'em_aberto',
-  ).trim().toLowerCase();
-  return validStatuses.contains(status) ? status : 'em_aberto';
+const _statusConhecidos = {'em_aberto', 'enviado', 'aprovado', 'recusado'};
+const _tiposConhecidos = {'produto', 'servico', 'manual'};
+
+String _statusValue(Map<String, dynamic> map) {
+  if (!map.containsKey('status')) return 'em_aberto';
+  final valor = map['status'];
+  return valor is String ? valor.trim().toLowerCase() : '';
 }
 
-String _tipoItemValue(Object? value) {
-  const validTypes = {'produto', 'servico', 'manual'};
-  final type = _stringValue(value, fallback: 'manual').trim().toLowerCase();
-  return validTypes.contains(type) ? type : 'manual';
-}
+String _tipoItemValue(Object? valor) =>
+    valor is String ? valor.trim().toLowerCase() : '';
 
 List<ItemOrcamentoEmbutido> _itemList(Object? value) {
   if (value is! Iterable) return const [];

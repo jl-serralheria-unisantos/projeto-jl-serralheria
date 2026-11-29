@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../app_state.dart';
 import '../../../data/models/orcamento_model.dart';
 import '../../../shared/formatters.dart';
+import '../../../shared/estados_de_lista.dart';
 import 'orcamento_detalhe_page.dart';
 import 'orcamento_form_page.dart';
 
@@ -27,9 +28,9 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
     return ListenableBuilder(
       listenable: _state,
       builder: (context, _) {
-        final theme = Theme.of(context);
         final resumo = _state.resumoEmPropostas;
         final state = _state;
+        final carga = state.cargaDe(ColecaoDados.orcamentos);
         const statusTabs = [
           _StatusTab(
             status: 'em_aberto',
@@ -51,16 +52,38 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
             label: 'Recusados',
             emptyLabel: 'recusado',
           ),
+          _StatusTab(
+            status: 'revisar',
+            label: 'A revisar',
+            emptyLabel: 'a revisar',
+          ),
         ];
+        final porStatus = <String, List<Orcamento>>{
+          for (final tab in statusTabs) tab.status: [],
+        };
+        final vinculoInconsistente = state.vinculoInconsistente;
+        for (final orcamento in state.orcamentosNaLista) {
+          final status =
+              orcamento.historicoInconsistente ||
+                  orcamento.valoresParaRevisar ||
+                  vinculoInconsistente(orcamento)
+              ? 'revisar'
+              : orcamento.status;
+          (porStatus[status] ?? porStatus['revisar']!).add(orcamento);
+        }
 
         return DefaultTabController(
           length: statusTabs.length,
           child: Scaffold(
             appBar: AppBar(title: const Text('Orçamentos')),
             floatingActionButton: FloatingActionButton.extended(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const OrcamentoFormPage()),
-              ),
+              onPressed: state.podeCriarOrcamento
+                  ? () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const OrcamentoFormPage(),
+                      ),
+                    )
+                  : null,
               icon: const Icon(Icons.add),
               label: const Text('Novo orçamento'),
             ),
@@ -70,92 +93,96 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1040),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Propostas comerciais',
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Acompanhe orçamentos por status, valor e andamento.',
-                          style: theme.textTheme.bodyLarge,
-                        ),
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 12,
-                          children: [
-                            _ResumoTile(
-                              icon: Icons.request_quote_outlined,
-                              label: 'Orçamentos',
-                              value: '${state.orcamentosVigentes.length}',
-                            ),
-                            _ResumoTile(
-                              icon: Icons.payments_outlined,
-                              label: resumo.rotulo,
-                              value: resumo.valorFormatado,
-                            ),
-                            _ResumoTile(
-                              icon: Icons.check_circle_outline,
-                              label: 'Aprovados',
-                              value:
-                                  '${_orcamentosPorStatus(state, 'aprovado').length}',
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Material(
-                          color: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            side: const BorderSide(color: Color(0xFFE4DED4)),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: TabBar(
-                            isScrollable: true,
-                            tabs: statusTabs.map((tab) {
-                              final count = _orcamentosPorStatus(
-                                state,
-                                tab.status,
-                              ).length;
-                              return Tab(text: '${tab.label} ($count)');
-                            }).toList(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: state.orcamentosNaLista.isEmpty
-                              ? const _EmptyOrcamentos()
-                              : TabBarView(
-                                  children: statusTabs.map((tab) {
-                                    final orcamentos = _orcamentosPorStatus(
-                                      state,
-                                      tab.status,
-                                    );
-                                    if (orcamentos.isEmpty) {
-                                      return _EmptyStatusOrcamentos(
-                                        statusLabel: tab.emptyLabel,
-                                      );
-                                    }
-                                    return ListView.separated(
-                                      itemCount: orcamentos.length,
-                                      separatorBuilder: (_, _) =>
-                                          const SizedBox(height: 10),
-                                      itemBuilder: (context, index) {
-                                        return _buildOrcamentoCard(
-                                          context,
-                                          orcamentos[index],
-                                        );
-                                      },
+                    child: NestedScrollView(
+                      headerSliverBuilder: (_, _) => [
+                        SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AvisoColecao(state, ColecaoDados.orcamentos),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                children: [
+                                  _ResumoTile(
+                                    icon: Icons.request_quote_outlined,
+                                    label: 'Orçamentos',
+                                    value: carga.temDados
+                                        ? '${state.orcamentosVigentes.length}'
+                                        : '—',
+                                  ),
+                                  _ResumoTile(
+                                    icon: Icons.payments_outlined,
+                                    label: resumo.rotulo,
+                                    value: resumo.valorFormatado,
+                                  ),
+                                  _ResumoTile(
+                                    icon: Icons.check_circle_outline,
+                                    label: 'Aprovados',
+                                    value: carga.temDados
+                                        ? '${porStatus['aprovado']!.length}'
+                                        : '—',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                              Material(
+                                color: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  side: const BorderSide(
+                                    color: Color(0xFFE4DED4),
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: TabBar(
+                                  isScrollable: true,
+                                  tabs: statusTabs.map((tab) {
+                                    final count = porStatus[tab.status]!.length;
+                                    return Tab(
+                                      text: carga.temDados
+                                          ? '${tab.label} ($count)'
+                                          : tab.label,
                                     );
                                   }).toList(),
                                 ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                          ),
                         ),
                       ],
+                      body: !carga.temDados
+                          ? const SizedBox.shrink()
+                          : state.orcamentosNaLista.isEmpty
+                          ? const SingleChildScrollView(
+                              child: _EmptyOrcamentos(),
+                            )
+                          : TabBarView(
+                              children: statusTabs.map((tab) {
+                                final orcamentos = porStatus[tab.status]!;
+                                if (orcamentos.isEmpty) {
+                                  return SingleChildScrollView(
+                                    child: _EmptyStatusOrcamentos(
+                                      statusLabel: tab.emptyLabel,
+                                    ),
+                                  );
+                                }
+                                return ListView.separated(
+                                  key: PageStorageKey(tab.status),
+                                  padding: const EdgeInsets.only(bottom: 80),
+                                  itemCount: orcamentos.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 10),
+                                  itemBuilder: (context, index) {
+                                    return _buildOrcamentoCard(
+                                      context,
+                                      orcamentos[index],
+                                    );
+                                  },
+                                );
+                              }).toList(),
+                            ),
                     ),
                   ),
                 ),
@@ -183,12 +210,6 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
     );
   }
 
-  List<Orcamento> _orcamentosPorStatus(AppState state, String status) {
-    return state.orcamentosNaLista
-        .where((orcamento) => orcamento.status == status)
-        .toList(growable: false);
-  }
-
   Widget _buildOrcamentoCard(BuildContext context, Orcamento orcamento) {
     final orcamentoId = orcamento.id;
     final cliente = orcamento.clienteSnapshot;
@@ -207,7 +228,7 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
           '${cliente?.nome ?? 'Dados originais do cliente não registrados'} • '
           '${formatDate(orcamento.dataCriacao)} • '
           '${orcamento.itens.length} itens • '
-          '${orcamento.totalRegistradoCentavos == null ? 'Total a revisar' : formatMoney(orcamento.valorFinal)} • '
+          '${orcamento.historicoInconsistente || orcamento.valoresParaRevisar ? 'Total a revisar' : formatMoney(orcamento.valorFinal)} • '
           'Ref. ${_idCurto(orcamentoId, 6)} • Revisão ${orcamento.revisao}',
         ),
         trailing: PopupMenuButton<String>(
@@ -227,6 +248,10 @@ class _OrcamentosListPageState extends State<OrcamentosListPage> {
               ),
             ),
             PopupMenuItem(
+              enabled:
+                  _state.podeEditarOrcamento &&
+                  !orcamento.historicoInconsistente &&
+                  !_state.cadeiaInconsistente(orcamento),
               value: 'edit',
               child: ListTile(
                 leading: Icon(Icons.edit_outlined),
@@ -290,7 +315,6 @@ class _ResumoTile extends StatelessWidget {
                 Text(label, style: theme.textTheme.labelMedium),
                 Text(
                   value,
-                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w900,
                   ),

@@ -10,7 +10,9 @@ class ServicoRepository {
       criarCadastro(_col, servico.toFirestore(), operacaoId);
 
   Future<List<Servico>> listarTodos() async {
-    final snapshot = await _col.orderBy('nome').get();
+    final snapshot = await _col
+        .orderBy('nome')
+        .get(const GetOptions(source: Source.server));
     return snapshot.docs.map(Servico.fromFirestore).toList();
   }
 

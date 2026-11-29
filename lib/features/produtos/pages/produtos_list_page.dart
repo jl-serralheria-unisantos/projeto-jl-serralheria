@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../app_state.dart';
 import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
+import '../../../shared/busca_cadastros.dart';
+import '../../../shared/estados_de_lista.dart';
 import '../../../data/models/produto_model.dart';
 import '../../../shared/calculo_orcamento.dart';
 import '../../../shared/formatters.dart';
@@ -44,24 +46,32 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
 
   Widget _buildContent(BuildContext context, AppState state) {
     final categorias = ['Todas', ...state.categoriasProdutos];
+    final carga = state.cargaDe(ColecaoDados.produtos);
+    final termo = normalizarBusca(_busca);
     final produtos = state.produtos
-        .where((produto) {
-          final termo = _busca.toLowerCase();
-          final combinaBusca =
-              produto.nome.toLowerCase().contains(termo) ||
-              (produto.codigo ?? '').toLowerCase().contains(termo) ||
-              produto.categoria.toLowerCase().contains(termo) ||
-              (produto.observacoes ?? '').toLowerCase().contains(termo);
-          final combinaCategoria =
-              _categoria == 'Todas' || produto.categoria == _categoria;
-          return combinaBusca && combinaCategoria;
-        })
+        .where(
+          (item) =>
+              combinaBusca([
+                item.nome,
+                item.codigo ?? '',
+                item.categoria,
+              ], termo) &&
+              (_categoria == 'Todas' || item.categoria == _categoria),
+        )
         .toList(growable: false);
+    final filtrando = termo.isNotEmpty || _categoria != 'Todas';
+    void limparBusca() {
+      _buscaController.clear();
+      setState(() {
+        _busca = '';
+        _categoria = 'Todas';
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Produtos')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _abrirFormulario(context),
+        onPressed: carga.podeGravar ? () => _abrirFormulario(context) : null,
         icon: const Icon(Icons.add_box_outlined),
         label: const Text('Novo produto'),
       ),
@@ -74,26 +84,13 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Catálogo de produtos',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  AvisoColecao(state, ColecaoDados.produtos),
+                  if (carga.temDados)
+                    CampoBusca(
+                      controller: _buscaController,
+                      rotulo: 'Buscar código, nome ou categoria',
+                      onChanged: (value) => setState(() => _busca = value),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Perfis extraídos dos PDFs com código, linha, peso e valor base editável.',
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _buscaController,
-                    onChanged: (value) => setState(() => _busca = value),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      labelText: 'Buscar por código, linha ou descrição',
-                    ),
-                  ),
                   const SizedBox(height: 12),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -113,50 +110,47 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
                   ),
                   const SizedBox(height: 16),
                   Expanded(
-                    child: produtos.isEmpty
+                    child: !carga.temDados
+                        ? const SizedBox.shrink()
+                        : produtos.isEmpty &&
+                              filtrando &&
+                              state.produtos.isNotEmpty
+                        ? Center(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('Nenhum resultado para a busca.'),
+                                  TextButton(
+                                    onPressed: limparBusca,
+                                    child: const Text('Limpar filtros'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : produtos.isEmpty
                         ? const _EmptyProdutos()
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              final grid = constraints.maxWidth >= 820;
-                              if (!grid) {
-                                return ListView.separated(
-                                  itemCount: produtos.length,
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(height: 10),
-                                  itemBuilder: (context, index) => _ProdutoCard(
-                                    produto: produtos[index],
-                                    onEdit: () => _abrirFormulario(
-                                      context,
-                                      produtos[index],
-                                    ),
-                                    onDesativar: () => _confirmarDesativacao(
-                                      context,
-                                      produtos[index],
-                                    ),
-                                  ),
-                                );
-                              }
-
-                              return GridView.builder(
-                                gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 2,
-                                      crossAxisSpacing: 12,
-                                      mainAxisSpacing: 12,
-                                      childAspectRatio: 2.7,
-                                    ),
-                                itemCount: produtos.length,
-                                itemBuilder: (context, index) => _ProdutoCard(
-                                  produto: produtos[index],
-                                  onEdit: () => _abrirFormulario(
-                                    context,
-                                    produtos[index],
-                                  ),
-                                  onDesativar: () => _confirmarDesativacao(
-                                    context,
-                                    produtos[index],
-                                  ),
-                                ),
+                        : ListView.separated(
+                            padding: const EdgeInsets.only(bottom: 80),
+                            itemCount: produtos.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final produto = produtos[index];
+                              final habilitado =
+                                  carga.podeGravar && produto.versaoEdicao >= 0;
+                              return _ProdutoCard(
+                                produto: produto,
+                                onEdit: habilitado
+                                    ? () => _abrirFormulario(context, produto)
+                                    : null,
+                                onDesativar: habilitado
+                                    ? () => _confirmarDesativacao(
+                                        context,
+                                        produto,
+                                      )
+                                    : null,
                               );
                             },
                           ),
@@ -232,6 +226,24 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
                         ),
                       ),
                     ],
+                  ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: codigoController,
+                    builder: (context, valor, _) {
+                      final codigo = normalizarBusca(valor.text);
+                      return codigo.isNotEmpty &&
+                              state.produtos.any(
+                                (outro) =>
+                                    (produto?.id == null ||
+                                        outro.id != produto?.id) &&
+                                    normalizarBusca(outro.codigo ?? '') ==
+                                        codigo,
+                              )
+                          ? const Text(
+                              'Este código já está em uso. Confira antes de salvar.',
+                            )
+                          : const SizedBox.shrink();
+                    },
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -313,6 +325,9 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
           ),
         ),
         gravar: () async {
+          if (!state.cargaDe(ColecaoDados.produtos).podeGravar) {
+            throw StateError('Recarregue os dados antes de salvar.');
+          }
           final valorBase = parseDecimalOrNull(valorController.text);
           if (valorBase == null) return;
           final novoProduto = Produto(
@@ -368,7 +383,8 @@ class _ProdutosListPageState extends State<ProdutosListPage> {
         );
       },
     );
-    if (confirmado ?? false) {
+    if (confirmado == true &&
+        _state.cargaDe(ColecaoDados.produtos).podeGravar) {
       try {
         await state.desativarProduto(id, base: produto);
       } catch (e) {
@@ -389,8 +405,8 @@ class _ProdutoCard extends StatelessWidget {
   });
 
   final Produto produto;
-  final VoidCallback onEdit;
-  final VoidCallback onDesativar;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDesativar;
 
   @override
   Widget build(BuildContext context) {
@@ -404,29 +420,32 @@ class _ProdutoCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE3EFEA),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    produto.codigo ?? 'SEM CÓD.',
-                    style: const TextStyle(
-                      color: Color(0xFF235A50),
-                      fontWeight: FontWeight.w800,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE3EFEA),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      produto.codigo ?? 'SEM CÓD.',
+                      style: const TextStyle(
+                        color: Color(0xFF235A50),
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
                 const Spacer(),
                 PopupMenuButton<String>(
                   tooltip: 'Ações do produto',
+                  enabled: onEdit != null,
                   onSelected: (value) {
-                    if (value == 'edit') onEdit();
-                    if (value == 'disable') onDesativar();
+                    if (value == 'edit') onEdit?.call();
+                    if (value == 'disable') onDesativar?.call();
                   },
                   itemBuilder: (context) => [
                     PopupMenuItem(
@@ -451,8 +470,6 @@ class _ProdutoCard extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               produto.nome,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
@@ -460,8 +477,6 @@ class _ProdutoCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               produto.categoria,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -480,12 +495,20 @@ class _ProdutoCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(produto.unidade, overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    [
+                      produto.ativo ? 'Ativo' : 'Inativo',
+                      produto.unidade,
+                      if (produto.versaoEdicao < 0) 'A revisar',
+                    ].join(' • '),
+                  ),
                 ),
-                Text(
-                  formatMoney(produto.valorBase),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
+                Flexible(
+                  child: Text(
+                    formatMoney(produto.valorBase),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
               ],

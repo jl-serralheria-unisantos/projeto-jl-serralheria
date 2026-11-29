@@ -56,8 +56,7 @@ class PdfService {
   }
 
   void validarOrcamento(Orcamento orcamento) {
-    if (orcamento.totalRegistradoCentavos == null ||
-        (orcamento.itens.isNotEmpty && orcamento.requerRevisao)) {
+    if (orcamento.historicoInconsistente || orcamento.valoresParaRevisar) {
       throw PdfOrcamentoException(
         'Os valores históricos precisam de revisão. Confira e salve o orçamento antes de gerar o PDF.',
       );

@@ -1,3 +1,5 @@
+import 'versao_edicao.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Cliente {
@@ -35,7 +37,7 @@ class Cliente {
   factory Cliente.fromMap(String id, Map<String, dynamic> map) {
     return Cliente(
       id: id,
-      versaoEdicao: (map['versao_edicao'] as int?) ?? 0,
+      versaoEdicao: lerVersaoEdicao(map),
       nome: _stringValue(map['nome'], fallback: 'Cliente sem nome'),
       telefone: _stringValue(map['telefone']),
       endereco: _optionalString(map['endereco']),

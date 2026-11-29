@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../app_state.dart';
 import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
+import '../../../shared/busca_cadastros.dart';
+import '../../../shared/estados_de_lista.dart';
 import '../../../data/models/servico_model.dart';
 import '../../../shared/calculo_orcamento.dart';
 import '../../../shared/formatters.dart';
@@ -40,19 +42,23 @@ class _ServicosListPageState extends State<ServicosListPage> {
   }
 
   Widget _buildContent(BuildContext context, AppState state) {
+    final carga = state.cargaDe(ColecaoDados.servicos);
+    final termo = normalizarBusca(_busca);
     final servicos = state.servicos
-        .where((servico) {
-          final termo = _busca.toLowerCase();
-          return servico.nome.toLowerCase().contains(termo) ||
-              servico.unidade.toLowerCase().contains(termo) ||
-              (servico.observacoes ?? '').toLowerCase().contains(termo);
-        })
+        .where((item) => combinaBusca([item.nome], termo))
         .toList(growable: false);
+    final filtrando = termo.isNotEmpty;
+    void limparBusca() {
+      _buscaController.clear();
+      setState(() {
+        _busca = '';
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Serviços')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _abrirFormulario(context),
+        onPressed: carga.podeGravar ? () => _abrirFormulario(context) : null,
         icon: const Icon(Icons.add_task_outlined),
         label: const Text('Novo serviço'),
       ),
@@ -65,29 +71,35 @@ class _ServicosListPageState extends State<ServicosListPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Serviços recorrentes',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  AvisoColecao(state, ColecaoDados.servicos),
+                  if (carga.temDados)
+                    CampoBusca(
+                      controller: _buscaController,
+                      rotulo: 'Buscar serviço',
+                      onChanged: (value) => setState(() => _busca = value),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Cadastre mão de obra, instalação, frete e outras cobranças reutilizáveis.',
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _buscaController,
-                    onChanged: (value) => setState(() => _busca = value),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      labelText: 'Buscar serviço',
-                    ),
-                  ),
                   const SizedBox(height: 16),
                   Expanded(
-                    child: servicos.isEmpty
+                    child: !carga.temDados
+                        ? const SizedBox.shrink()
+                        : servicos.isEmpty &&
+                              filtrando &&
+                              state.servicos.isNotEmpty
+                        ? Center(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('Nenhum resultado para a busca.'),
+                                  TextButton(
+                                    onPressed: limparBusca,
+                                    child: const Text('Limpar filtros'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : servicos.isEmpty
                         ? const _EmptyServicos()
                         : ListView.separated(
                             itemCount: servicos.length,
@@ -113,17 +125,21 @@ class _ServicosListPageState extends State<ServicosListPage> {
                                   ),
                                   subtitle: Text(
                                     [
+                                      servico.ativo ? 'Ativo' : 'Inativo',
+                                      if (servico.versaoEdicao < 0)
+                                        'Cadastro a revisar',
                                       servico.unidade,
                                       formatMoney(servico.valorBase),
                                       if ((servico.observacoes ?? '')
                                           .isNotEmpty)
                                         servico.observacoes!,
                                     ].join(' • '),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   trailing: PopupMenuButton<String>(
                                     tooltip: 'Ações do serviço',
+                                    enabled:
+                                        carga.podeGravar &&
+                                        servico.versaoEdicao >= 0,
                                     onSelected: (value) {
                                       if (value == 'edit') {
                                         _abrirFormulario(context, servico);
@@ -274,6 +290,9 @@ class _ServicosListPageState extends State<ServicosListPage> {
           ),
         ),
         gravar: () async {
+          if (!state.cargaDe(ColecaoDados.servicos).podeGravar) {
+            throw StateError('Recarregue os dados antes de salvar.');
+          }
           final valorBase = parseDecimalOrNull(valorController.text);
           if (valorBase == null) return;
           final novoServico = Servico(
@@ -323,7 +342,8 @@ class _ServicosListPageState extends State<ServicosListPage> {
         );
       },
     );
-    if (confirmado ?? false) {
+    if (confirmado == true &&
+        _state.cargaDe(ColecaoDados.servicos).podeGravar) {
       try {
         await state.desativarServico(id, base: servico);
       } catch (e) {

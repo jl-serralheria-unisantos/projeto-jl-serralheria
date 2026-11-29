@@ -99,7 +99,8 @@ class OrcamentoRepository {
           return const Rejeitado(MotivoGravacao.inexistente);
         }
         atual = Orcamento.fromFirestore(base);
-        if (atual.versaoEdicao != anterior!.versaoEdicao ||
+        if (atual.historicoInconsistente ||
+            atual.versaoEdicao != anterior!.versaoEdicao ||
             !atual.vigente ||
             !atual.conteudoProtegido ||
             proposta.revisaoAnteriorId != atual.id ||
@@ -163,7 +164,8 @@ class OrcamentoRepository {
       }
       final atual = Orcamento.fromFirestore(doc);
       // O FlutterFire Web encapsula exceções da aplicação lançadas no callback.
-      if (!conferido.mesmoConteudoComercial(atual)) {
+      if (atual.historicoInconsistente ||
+          !conferido.mesmoConteudoComercial(atual)) {
         return const Gravado(EmissaoDivergente());
       }
       if (atual.emitidoEm != null || !atual.vigente) {
@@ -188,7 +190,7 @@ class OrcamentoRepository {
 
   Future<List<Orcamento>> listarTodos() async {
     // orderBy omitiria documentos históricos sem data_criacao.
-    final snapshot = await _col.get();
+    final snapshot = await _col.get(const GetOptions(source: Source.server));
     return snapshot.docs
         .where((doc) => doc.data()['excluido'] != true)
         .map(Orcamento.fromFirestore)
@@ -270,7 +272,11 @@ class OrcamentoRepository {
       if (versaoDosDados(dados) != versao) {
         return const Rejeitado(MotivoGravacao.conflito);
       }
-      return operar(tx, ref, Orcamento.fromFirestore(doc), dados);
+      final atual = Orcamento.fromFirestore(doc);
+      if (atual.historicoInconsistente) {
+        return const Rejeitado(MotivoGravacao.conflito);
+      }
+      return operar(tx, ref, atual, dados);
     });
   }
 }

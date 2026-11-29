@@ -9,6 +9,7 @@ import 'features/orcamentos/pages/orcamentos_list_page.dart';
 import 'features/produtos/pages/produtos_list_page.dart';
 import 'features/servicos/pages/servicos_list_page.dart';
 import 'shared/formatters.dart';
+import 'shared/estados_de_lista.dart';
 
 class SerralheriaApp extends StatefulWidget {
   const SerralheriaApp({super.key, required this.onSignOut, this.criacoes});
@@ -82,98 +83,7 @@ class _SerralheriaAppState extends State<SerralheriaApp> {
             foregroundColor: Colors.white,
           ),
         ),
-        home: ListenableBuilder(
-          listenable: _state,
-          builder: (context, _) {
-            if (_state.carregando) {
-              return _LoadingPage(onSignOut: widget.onSignOut);
-            }
-            if (_state.erroCarregamento != null) {
-              return _ErrorPage(
-                erro: _state.erroCarregamento!,
-                onRetry: () => _state.carregarTudo(),
-                onSignOut: widget.onSignOut,
-              );
-            }
-            return HomePage(onSignOut: widget.onSignOut);
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _LoadingPage extends StatelessWidget {
-  const _LoadingPage({required this.onSignOut});
-  final Future<void> Function() onSignOut;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(actions: [SignOutButton(signOut: onSignOut)]),
-      body: const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Carregando dados...'),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ErrorPage extends StatelessWidget {
-  const _ErrorPage({
-    required this.erro,
-    required this.onRetry,
-    required this.onSignOut,
-  });
-
-  final String erro;
-  final VoidCallback onRetry;
-  final Future<void> Function() onSignOut;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(actions: [SignOutButton(signOut: onSignOut)]),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.cloud_off, size: 48, color: Colors.red),
-              const SizedBox(height: 16),
-              const Text(
-                'Falha ao carregar os dados',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red.shade200),
-                ),
-                child: Text(
-                  erro,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                ),
-              ),
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Tentar novamente'),
-              ),
-            ],
-          ),
-        ),
+        home: HomePage(onSignOut: widget.onSignOut),
       ),
     );
   }
@@ -220,13 +130,17 @@ class _HomePageState extends State<HomePage> {
                 child: isCompact
                     ? IconButton.filled(
                         tooltip: 'Novo orçamento',
-                        onPressed: () =>
-                            _abrirTela(context, const OrcamentoFormPage()),
+                        onPressed: state.podeCriarOrcamento
+                            ? () =>
+                                  _abrirTela(context, const OrcamentoFormPage())
+                            : null,
                         icon: const Icon(Icons.add),
                       )
                     : FilledButton.icon(
-                        onPressed: () =>
-                            _abrirTela(context, const OrcamentoFormPage()),
+                        onPressed: state.podeCriarOrcamento
+                            ? () =>
+                                  _abrirTela(context, const OrcamentoFormPage())
+                            : null,
                         icon: const Icon(Icons.add),
                         label: const Text('Novo orçamento'),
                       ),
@@ -243,15 +157,16 @@ class _HomePageState extends State<HomePage> {
                 final contentWidth = availableWidth > 1180
                     ? 1180.0
                     : availableWidth;
-                final useFourColumnCards = contentWidth >= 1000;
-                final double cardAspectRatio;
-                if (useFourColumnCards) {
-                  cardAspectRatio = 1.55;
-                } else if (contentWidth < 520) {
-                  cardAspectRatio = 0.95;
-                } else {
-                  cardAspectRatio = 1.6;
-                }
+                final escala = MediaQuery.textScalerOf(context).scale(16) / 16;
+                final colunas = contentWidth >= 1000 && escala < 1.5
+                    ? 4
+                    : contentWidth >= 550
+                    ? 2
+                    : 1;
+                final larguraCartao =
+                    (contentWidth - (colunas - 1) * 12) / colunas;
+                String quantidade(ColecaoDados colecao, int total) =>
+                    state.cargaDe(colecao).temDados ? '$total' : '—';
                 return SingleChildScrollView(
                   padding: EdgeInsets.symmetric(
                     horizontal: horizontalPadding,
@@ -264,64 +179,85 @@ class _HomePageState extends State<HomePage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _HeaderPanel(resumo: resumo),
+                          for (final colecao in ColecaoDados.values)
+                            AvisoColecao(state, colecao),
                           if (state.pendenciasCriacao.isNotEmpty ||
                               state.avisosPendencias.isNotEmpty ||
                               state.erroPendencias != null)
                             _PainelPendencias(state: state),
                           const SizedBox(height: 20),
-                          GridView.count(
-                            crossAxisCount: useFourColumnCards ? 4 : 2,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            childAspectRatio: cardAspectRatio,
-                            children: [
-                              _HomeActionCard(
-                                icon: Icons.groups_2_outlined,
-                                title: 'Clientes',
-                                value: '${state.clientes.length}',
-                                description: 'Nome, telefone e observações',
-                                color: const Color(0xFF2F6F63),
-                                onTap: () => _abrirTela(
-                                  context,
-                                  const ClientesListPage(),
-                                ),
-                              ),
-                              _HomeActionCard(
-                                icon: Icons.inventory_2_outlined,
-                                title: 'Produtos',
-                                value: '${state.produtos.length}',
-                                description: 'Produtos cadastrados',
-                                color: const Color(0xFF6E5B32),
-                                onTap: () => _abrirTela(
-                                  context,
-                                  const ProdutosListPage(),
-                                ),
-                              ),
-                              _HomeActionCard(
-                                icon: Icons.handyman_outlined,
-                                title: 'Serviços',
-                                value: '${state.servicos.length}',
-                                description: 'Mão de obra e recorrências',
-                                color: const Color(0xFF8C4F24),
-                                onTap: () => _abrirTela(
-                                  context,
-                                  const ServicosListPage(),
-                                ),
-                              ),
-                              _HomeActionCard(
-                                icon: Icons.request_quote_outlined,
-                                title: 'Orçamentos',
-                                value: '${state.orcamentosVigentes.length}',
-                                description: 'Subtotal, desconto e total',
-                                color: const Color(0xFF3F5F88),
-                                onTap: () => _abrirTela(
-                                  context,
-                                  const OrcamentosListPage(),
-                                ),
-                              ),
-                            ],
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children:
+                                [
+                                      _HomeActionCard(
+                                        icon: Icons.groups_2_outlined,
+                                        title: 'Clientes',
+                                        value: quantidade(
+                                          ColecaoDados.clientes,
+                                          state.clientes.length,
+                                        ),
+                                        description:
+                                            'Nome, telefone e observações',
+                                        color: const Color(0xFF2F6F63),
+                                        onTap: () => _abrirTela(
+                                          context,
+                                          const ClientesListPage(),
+                                        ),
+                                      ),
+                                      _HomeActionCard(
+                                        icon: Icons.inventory_2_outlined,
+                                        title: 'Produtos',
+                                        value: quantidade(
+                                          ColecaoDados.produtos,
+                                          state.produtos.length,
+                                        ),
+                                        description: 'Produtos cadastrados',
+                                        color: const Color(0xFF6E5B32),
+                                        onTap: () => _abrirTela(
+                                          context,
+                                          const ProdutosListPage(),
+                                        ),
+                                      ),
+                                      _HomeActionCard(
+                                        icon: Icons.handyman_outlined,
+                                        title: 'Serviços',
+                                        value: quantidade(
+                                          ColecaoDados.servicos,
+                                          state.servicos.length,
+                                        ),
+                                        description:
+                                            'Mão de obra e recorrências',
+                                        color: const Color(0xFF8C4F24),
+                                        onTap: () => _abrirTela(
+                                          context,
+                                          const ServicosListPage(),
+                                        ),
+                                      ),
+                                      _HomeActionCard(
+                                        icon: Icons.request_quote_outlined,
+                                        title: 'Orçamentos',
+                                        value: quantidade(
+                                          ColecaoDados.orcamentos,
+                                          state.orcamentosVigentes.length,
+                                        ),
+                                        description:
+                                            'Subtotal, desconto e total',
+                                        color: const Color(0xFF3F5F88),
+                                        onTap: () => _abrirTela(
+                                          context,
+                                          const OrcamentosListPage(),
+                                        ),
+                                      ),
+                                    ]
+                                    .map(
+                                      (card) => SizedBox(
+                                        width: larguraCartao,
+                                        child: card,
+                                      ),
+                                    )
+                                    .toList(),
                           ),
                           const SizedBox(height: 24),
                           Text(
@@ -358,7 +294,8 @@ class _HomePageState extends State<HomePage> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          if (state.orcamentosVigentes.isEmpty)
+                          if (state.orcamentosVigentes.isEmpty &&
+                              state.cargaDe(ColecaoDados.orcamentos).temDados)
                             Card(
                               child: Padding(
                                 padding: const EdgeInsets.all(18),
@@ -373,10 +310,12 @@ class _HomePageState extends State<HomePage> {
                                       ),
                                     ),
                                     TextButton.icon(
-                                      onPressed: () => _abrirTela(
-                                        context,
-                                        const OrcamentoFormPage(),
-                                      ),
+                                      onPressed: state.podeCriarOrcamento
+                                          ? () => _abrirTela(
+                                              context,
+                                              const OrcamentoFormPage(),
+                                            )
+                                          : null,
                                       icon: const Icon(Icons.add),
                                       label: const Text('Criar'),
                                     ),
@@ -403,17 +342,26 @@ class _HomePageState extends State<HomePage> {
                                           orcamento.dataCriacao,
                                         ),
                                       ),
-                                      subtitle: Text(
-                                        '${cliente?.nome ?? 'Dados originais do cliente não registrados'} • '
-                                        '${formatDate(orcamento.dataCriacao)} • '
-                                        'Ref. ${_idCurto(orcamento.id, 6)}',
-                                      ),
-                                      trailing: Text(
-                                        formatMoney(orcamento.valorFinal),
-                                        style: theme.textTheme.titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w800,
-                                            ),
+                                      subtitle: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${formatDate(orcamento.dataCriacao)} • Ref. ${_idCurto(orcamento.id, 6)}',
+                                          ),
+                                          Text(
+                                            orcamento.historicoInconsistente ||
+                                                    orcamento.valoresParaRevisar
+                                                ? 'Dados a revisar'
+                                                : formatMoney(
+                                                    orcamento.valorFinal,
+                                                  ),
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -473,7 +421,7 @@ class _PainelPendenciasState extends State<_PainelPendencias> {
           const ListTile(title: Text('Gravações pendentes')),
           for (final aviso in widget.state.avisosPendencias)
             ListTile(
-              title: Text('${aviso.tipo.rotulo} • ${aviso.id.substring(0, 6)}'),
+              title: Text('${aviso.tipo.rotulo} • ${_idCurto(aviso.id, 6)}'),
               subtitle: Text(aviso.estado.rotulo),
             ),
           if (widget.state.avisosPendencias.isNotEmpty)
@@ -483,23 +431,33 @@ class _PainelPendenciasState extends State<_PainelPendencias> {
             ),
           if (widget.state.erroPendencias case final erro?)
             ListTile(
-              subtitle: Text(erro),
-              trailing: TextButton(
-                onPressed: widget.state.verificarPendencias,
-                child: const Text('Tentar novamente'),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(erro),
+                  TextButton(
+                    onPressed: widget.state.verificarPendencias,
+                    child: const Text('Tentar novamente'),
+                  ),
+                ],
               ),
             ),
           for (final pendencia in widget.state.pendenciasCriacao)
             ListTile(
               title: Text(
-                '${pendencia.tipo.rotulo} • ${pendencia.id.substring(0, 6)}',
+                '${pendencia.tipo.rotulo} • ${_idCurto(pendencia.id, 6)}',
               ),
-              subtitle: Text(pendencia.estado.rotulo),
-              trailing: TextButton(
-                onPressed: _consultando == null
-                    ? () => _consultar(pendencia)
-                    : null,
-                child: const Text('Consultar'),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(pendencia.estado.rotulo),
+                  TextButton(
+                    onPressed: _consultando == null
+                        ? () => _consultar(pendencia)
+                        : null,
+                    child: const Text('Consultar'),
+                  ),
+                ],
               ),
             ),
         ],
@@ -536,17 +494,10 @@ class _HeaderPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Gestão de orçamentos da serralheria',
+                  'Painel',
                   style: theme.textTheme.headlineSmall?.copyWith(
                     color: Colors.white,
                     fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Clientes, produtos, serviços e orçamentos em um só lugar.',
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    color: const Color(0xFFDCE8E3),
                   ),
                 ),
               ],
@@ -612,7 +563,7 @@ class _HomeActionCard extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 children: [
@@ -626,15 +577,18 @@ class _HomeActionCard extends StatelessWidget {
                     child: Icon(icon, color: color),
                   ),
                   const Spacer(),
-                  Text(
-                    value,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      color: color,
+                  Flexible(
+                    child: Text(
+                      value,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: color,
+                      ),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -647,8 +601,6 @@ class _HomeActionCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

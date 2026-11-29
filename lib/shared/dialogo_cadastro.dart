@@ -139,6 +139,8 @@ class _DialogoCadastroState extends State<_DialogoCadastro> {
         if (!fechou) _cancelar();
       },
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        scrollable: true,
         title: Text(widget.titulo),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -151,13 +153,11 @@ class _DialogoCadastroState extends State<_DialogoCadastro> {
                   'Aguarde a confirmação antes de tentar novamente.',
                 ),
               ),
-            Flexible(
-              child: ExcludeFocus(
-                excluding: _salvando,
-                child: IgnorePointer(
-                  ignoring: _salvando,
-                  child: Form(key: _form, child: widget.conteudo),
-                ),
+            ExcludeFocus(
+              excluding: _salvando,
+              child: IgnorePointer(
+                ignoring: _salvando,
+                child: Form(key: _form, child: widget.conteudo),
               ),
             ),
           ],

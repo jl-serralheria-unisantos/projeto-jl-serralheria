@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 
+import '../models/versao_edicao.dart';
+
 enum MotivoGravacao {
   conflito,
   inexistente,
@@ -108,8 +110,7 @@ class CriacaoConfirmada {
 
 typedef DadosFirestore = Map<String, dynamic>;
 
-int versaoDosDados(DadosFirestore dados) =>
-    (dados['versao_edicao'] as int?) ?? 0;
+int versaoDosDados(DadosFirestore dados) => lerVersaoEdicao(dados);
 
 String identidadeCriacao(DadosFirestore dados, String id, String tipo) {
   final canonico = jsonEncode(['v1', id, tipo, _canonizar(dados)]);
@@ -189,7 +190,7 @@ Future<void> atualizarCadastro(
 ) => transacionar<void>(ref.firestore, (tx) async {
   final atual = (await tx.get(ref)).data();
   if (atual == null) return const Rejeitado(MotivoGravacao.inexistente);
-  if (versaoDosDados(atual) != versaoEsperada) {
+  if (versaoEsperada < 0 || versaoDosDados(atual) != versaoEsperada) {
     return const Rejeitado(MotivoGravacao.conflito);
   }
   tx.update(ref, {...alteracoes, 'versao_edicao': versaoEsperada + 1});

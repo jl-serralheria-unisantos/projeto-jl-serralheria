@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import 'data/models/cliente_model.dart';
@@ -91,16 +92,56 @@ class OrcamentoItem {
   }
 }
 
+enum ColecaoDados {
+  clientes('Clientes'),
+  produtos('Produtos'),
+  servicos('Serviços'),
+  orcamentos('Orçamentos');
+
+  const ColecaoDados(this.rotulo);
+  final String rotulo;
+}
+
+class CargaColecao {
+  CargaColecao({bool temDados = false}) : _temDados = temDados;
+  bool _temDados;
+  bool _carregando = false;
+  String? _erro;
+  int _sequencia = 0;
+
+  bool get temDados => _temDados;
+  bool get carregando => _carregando;
+  String? get erro => _erro;
+  bool get desatualizada => temDados && erro != null;
+  bool get podeGravar => temDados && erro == null;
+}
+
 class ResumoPropostas {
-  const ResumoPropostas(this.centavos, this.conhecidos, this.invalidos);
+  const ResumoPropostas(
+    this.centavos,
+    this.conhecidos,
+    this.invalidos, {
+    this.disponivel = true,
+    this.desatualizado = false,
+  });
+  final bool disponivel;
+  final bool desatualizado;
   final BigInt centavos;
   final int conhecidos;
   final List<Orcamento> invalidos;
 
-  String get rotulo => invalidos.isEmpty
+  String get rotulo => !disponivel
+      ? 'Total indisponível'
+      : desatualizado
+      ? invalidos.isEmpty
+            ? 'Último total conhecido'
+            : 'Último total parcial • a revisar: ${invalidos.length}'
+      : invalidos.isEmpty
       ? 'Em propostas'
       : 'Total parcial • a revisar: ${invalidos.length}';
-  String get valorFormatado => conhecidos == 0 && invalidos.isNotEmpty
+  String get valorFormatado => !disponivel
+      ? '—'
+      : conhecidos == 0 && invalidos.isNotEmpty
       ? 'Sem valor conhecido'
       : formatarCentavos(centavos);
 }
@@ -136,41 +177,81 @@ class AppState extends ChangeNotifier {
   final List<Servico> servicos = [];
   final List<Orcamento> orcamentos = [];
 
-  bool carregando = true;
-  String? erroCarregamento;
+  final _cargas = {
+    for (final colecao in ColecaoDados.values) colecao: CargaColecao(),
+  };
+  CargaColecao cargaDe(ColecaoDados colecao) => _cargas[colecao]!;
+  bool get carregando => _cargas.values.any((c) => c.carregando);
+  String? get erroCarregamento =>
+      _cargas.values.map((c) => c.erro).whereType<String>().firstOrNull;
+  bool get podeCriarOrcamento => cargaDe(ColecaoDados.clientes).podeGravar;
+  bool get podeEditarOrcamento =>
+      podeCriarOrcamento && cargaDe(ColecaoDados.orcamentos).podeGravar;
+  bool podeUsarCatalogo(String tipo) => switch (tipo) {
+    'produto' => cargaDe(ColecaoDados.produtos).podeGravar,
+    'servico' => cargaDe(ColecaoDados.servicos).podeGravar,
+    _ => true,
+  };
   int _tempItemId = -1;
 
-  CadeiasOrcamento get _cadeias => CadeiasOrcamento.analisar(orcamentos);
+  List<Orcamento>? _origemCadeias;
+  CadeiasOrcamento? _cadeiasCache;
+  ResumoPropostas? _resumoCache;
+  CadeiasOrcamento get _cadeias {
+    if (!listEquals(_origemCadeias, orcamentos)) {
+      _origemCadeias = List.of(orcamentos);
+      _cadeiasCache = CadeiasOrcamento.analisar(orcamentos);
+      _resumoCache = null;
+    }
+    return _cadeiasCache!;
+  }
 
   List<Orcamento> get orcamentosVigentes => _cadeias.vigentes;
   List<Orcamento> get orcamentosNaLista => _cadeias.naLista;
+  bool Function(Orcamento) get vinculoInconsistente =>
+      _cadeias.versoesInconsistentes.contains;
   bool cadeiaInconsistente(Orcamento orcamento) =>
       _cadeias.versoesInconsistentes.contains(orcamento);
 
   ResumoPropostas get resumoEmPropostas {
     final cadeias = _cadeias;
+    final carga = cargaDe(ColecaoDados.orcamentos);
+    final disponivel = carga.temDados || orcamentos.isNotEmpty;
+    final cache = _resumoCache;
+    if (cache != null &&
+        cache.disponivel == disponivel &&
+        cache.desatualizado == carga.desatualizada) {
+      return cache;
+    }
     var soma = BigInt.zero;
     var conhecidos = 0;
     final invalidos = [...cadeias.inconsistentes];
     for (final proposta in cadeias.vigentes.where(
       (o) => o.status != 'recusado',
     )) {
-      final centavos = proposta.totalRegistradoCentavos;
-      if (centavos == null) {
+      if (proposta.historicoInconsistente || proposta.valoresParaRevisar) {
         invalidos.add(proposta);
       } else {
-        soma += centavos;
+        soma += proposta.totalRegistradoCentavos!;
         conhecidos++;
       }
     }
-    return ResumoPropostas(soma, conhecidos, List.unmodifiable(invalidos));
+    return _resumoCache = ResumoPropostas(
+      soma,
+      conhecidos,
+      List.unmodifiable(invalidos),
+      disponivel: disponivel,
+      desatualizado: carga.desatualizada,
+    );
   }
 
-  List<Produto> get produtosAtivos =>
-      produtos.where((p) => p.ativo).toList(growable: false);
+  List<Produto> get produtosAtivos => produtos
+      .where((p) => p.ativo && p.versaoEdicao >= 0)
+      .toList(growable: false);
 
-  List<Servico> get servicosAtivos =>
-      servicos.where((s) => s.ativo).toList(growable: false);
+  List<Servico> get servicosAtivos => servicos
+      .where((s) => s.ativo && s.versaoEdicao >= 0)
+      .toList(growable: false);
 
   List<String> get categoriasProdutos {
     final cats = produtos.map((p) => p.categoria).toSet().toList()..sort();
@@ -206,8 +287,6 @@ class AppState extends ChangeNotifier {
   }
 
   bool _disposed = false;
-  int _idCarga = 0;
-  int _mutacoes = 0;
   int _idCargaPendencias = 0;
   final _orcamentosExcluidos = <String>{};
 
@@ -221,7 +300,11 @@ class AppState extends ChangeNotifier {
     pendenciasCriacao = const [];
     avisosPendencias.clear();
     erroPendencias = null;
-    erroCarregamento = null;
+    for (final carga in _cargas.values) {
+      carga._erro = null;
+      carga._temDados = false;
+      carga._carregando = false;
+    }
     super.dispose();
   }
 
@@ -246,80 +329,108 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> carregarTudo() async {
-    if (_disposed) return;
-    final carga = ++_idCarga;
-    final mutacoes = _mutacoes;
-    carregando = true;
-    erroCarregamento = null;
-    notifyListeners();
-
-    try {
-      final results = await Future.wait([
-        _clienteRepo.listarTodos(),
-        _produtoRepo.listarTodos(),
-        _servicoRepo.listarTodos(),
-        _orcamentoRepo.listarTodos(),
-      ]);
-
-      if (_disposed || carga != _idCarga) return;
-      if (mutacoes != _mutacoes) return carregarTudo();
-      _aplicarCarga(
-        clientes,
-        results[0] as List<Cliente>,
-        (c) => c.id,
-        (c) => c.versaoEdicao,
-      );
-      clientes.sort((a, b) => a.nome.compareTo(b.nome));
-      _aplicarCarga(
-        produtos,
-        results[1] as List<Produto>,
-        (p) => p.id,
-        (p) => p.versaoEdicao,
-      );
-      _ordenarProdutos();
-      _aplicarCarga(
-        servicos,
-        results[2] as List<Servico>,
-        (s) => s.id,
-        (s) => s.versaoEdicao,
-      );
-      servicos.sort((a, b) => a.nome.compareTo(b.nome));
-      _aplicarCarga(
-        orcamentos,
-        (results[3] as List<Orcamento>).where(
-          (o) => !_orcamentosExcluidos.contains(o.id),
-        ),
-        (o) => o.id,
-        (o) => o.versaoEdicao,
-      );
-      orcamentos.sort(Orcamento.maisRecentePrimeiro);
-    } catch (e) {
-      if (_disposed || carga != _idCarga) return;
-      erroCarregamento = FirebaseFailure.forOperation(
-        e,
-        'Não foi possível carregar os dados.',
-      ).message;
-    }
-
-    carregando = false;
-    if (hasListeners) notifyListeners();
+    await Future.wait(ColecaoDados.values.map(_carregarColecao));
   }
 
-  void _aplicarCarga<T>(
+  Future<void> tentarColecao(ColecaoDados colecao) async {
+    if (!cargaDe(colecao).carregando) await _carregarColecao(colecao);
+  }
+
+  Future<void> _carregarColecao(ColecaoDados colecao) => switch (colecao) {
+    ColecaoDados.clientes => _carregar(
+      colecao,
+      _clienteRepo.listarTodos,
+      clientes,
+      (c) => c.id,
+      (c) => c.versaoEdicao,
+      () => clientes.sort((a, b) => a.nome.compareTo(b.nome)),
+    ),
+    ColecaoDados.produtos => _carregar(
+      colecao,
+      _produtoRepo.listarTodos,
+      produtos,
+      (p) => p.id,
+      (p) => p.versaoEdicao,
+      _ordenarProdutos,
+    ),
+    ColecaoDados.servicos => _carregar(
+      colecao,
+      _servicoRepo.listarTodos,
+      servicos,
+      (s) => s.id,
+      (s) => s.versaoEdicao,
+      () => servicos.sort((a, b) => a.nome.compareTo(b.nome)),
+    ),
+    ColecaoDados.orcamentos => _carregar(
+      colecao,
+      _orcamentoRepo.listarTodos,
+      orcamentos,
+      (o) => o.id,
+      (o) => o.versaoEdicao,
+      () {
+        orcamentos.removeWhere((o) => _orcamentosExcluidos.contains(o.id));
+        _ordenarOrcamentos();
+      },
+    ),
+  };
+
+  Future<void> _carregar<T>(
+    ColecaoDados colecao,
+    Future<List<T>> Function() buscar,
     List<T> lista,
-    Iterable<T> carregados,
     String? Function(T) id,
     int Function(T) versao,
-  ) {
-    final locais = {for (final registro in lista) id(registro): registro};
-    lista.clear();
-    for (final registro in carregados) {
-      final local = locais[id(registro)];
-      lista.add(
-        local != null && versao(local) > versao(registro) ? local : registro,
+    VoidCallback organizar,
+  ) async {
+    if (_disposed) return;
+    final carga = cargaDe(colecao);
+    final sequencia = ++carga._sequencia;
+    final antes = {for (final registro in lista) id(registro): registro};
+    carga._carregando = true;
+    _notify();
+    try {
+      final resultado = await buscar().timeout(const Duration(seconds: 15));
+      if (_disposed || sequencia != carga._sequencia) return;
+      final locais = {for (final registro in lista) id(registro): registro};
+      final todos = <T>[];
+      for (final registro in resultado) {
+        final local = locais.remove(id(registro));
+        todos.add(
+          local != null && versao(local) > versao(registro) ? local : registro,
+        );
+      }
+      // Inclui gravações confirmadas enquanto a consulta estava em andamento.
+      todos.addAll(
+        locais.entries
+            .where((e) => !identical(antes[e.key], e.value))
+            .map((e) => e.value),
       );
+      lista
+        ..clear()
+        ..addAll(todos);
+      organizar();
+      carga._temDados = true;
+      carga._erro = null;
+    } catch (error) {
+      if (_disposed || sequencia != carga._sequencia) return;
+      carga._erro = FirebaseFailure.forOperation(
+        error,
+        'Não foi possível carregar os dados.',
+      ).message;
+    } finally {
+      if (!_disposed && sequencia == carga._sequencia) {
+        carga._carregando = false;
+        _notify();
+      }
     }
   }
+
+  ColecaoDados _colecaoDaCriacao(TipoCriacao tipo) => switch (tipo) {
+    TipoCriacao.clientes => ColecaoDados.clientes,
+    TipoCriacao.produtos => ColecaoDados.produtos,
+    TipoCriacao.servicos => ColecaoDados.servicos,
+    TipoCriacao.orcamentos || TipoCriacao.revisoes => ColecaoDados.orcamentos,
+  };
 
   Future<void> _carregarPendencias() async {
     final criacoes = _criacoes;
@@ -339,7 +450,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _verificarPendencias() async {
     await _carregarPendencias();
-    var confirmou = false;
+    final confirmadas = <ColecaoDados>{};
     for (final pendencia in pendenciasCriacao) {
       if (_disposed) return;
       try {
@@ -347,7 +458,7 @@ class AppState extends ChangeNotifier {
         if (_disposed) return;
         if (estado == EstadoCriacao.confirmada ||
             estado == EstadoCriacao.excluida) {
-          confirmou = true;
+          confirmadas.add(_colecaoDaCriacao(pendencia.tipo));
         }
         if (estado == EstadoCriacao.excluida ||
             estado == EstadoCriacao.conflitoIdentidade) {
@@ -362,7 +473,7 @@ class AppState extends ChangeNotifier {
       }
     }
     await _carregarPendencias();
-    if (confirmou && !_disposed) await carregarTudo();
+    await Future.wait(confirmadas.map(_carregarColecao));
   }
 
   Future<void> verificarPendencias() => _verificarPendencias();
@@ -377,7 +488,7 @@ class AppState extends ChangeNotifier {
     await _carregarPendencias();
     if (estado == EstadoCriacao.confirmada ||
         estado == EstadoCriacao.excluida) {
-      await carregarTudo();
+      await _carregarColecao(_colecaoDaCriacao(pendencia.tipo));
     }
     return estado;
   }
@@ -398,7 +509,9 @@ class AppState extends ChangeNotifier {
                 return enviar(id);
               }),
       );
-      if (resultado.jaConcluida && !_disposed) await carregarTudo();
+      if (resultado.jaConcluida && !_disposed) {
+        await _carregarColecao(_colecaoDaCriacao(tipo));
+      }
       if (resultado.excluida) {
         throw const GravacaoRejeitada(MotivoGravacao.criacaoExcluida);
       }
@@ -806,7 +919,7 @@ class AppState extends ChangeNotifier {
       }
       return resultado;
     } on OrcamentoConflito {
-      await carregarTudo();
+      await _carregarColecao(ColecaoDados.orcamentos);
       rethrow;
     }
   }
@@ -830,7 +943,6 @@ class AppState extends ChangeNotifier {
       if (identical(orcamentoPorId(id), base)) {
         _orcamentosExcluidos.add(id);
         orcamentos.removeWhere((orcamento) => orcamento.id == id);
-        _mutacoes++;
       }
     } else {
       _guardarOrcamento(atualizado);
@@ -851,7 +963,6 @@ class AppState extends ChangeNotifier {
     if (_disposed) return;
     _orcamentosExcluidos.add(id);
     orcamentos.removeWhere((o) => o.id == id);
-    _mutacoes++;
     _notify();
   }
 
@@ -894,7 +1005,6 @@ class AppState extends ChangeNotifier {
       if (versao(lista[index]) > versao(registro)) return false;
       lista[index] = registro;
     }
-    _mutacoes++;
     return true;
   }
 
