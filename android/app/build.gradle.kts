@@ -6,6 +6,13 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val releaseKeystore = providers.environmentVariable("JL_ANDROID_KEYSTORE").orNull
+    ?.takeIf { it.isNotBlank() }?.let { file(it) }
+val releaseKeyAlias = providers.environmentVariable("JL_ANDROID_KEY_ALIAS").orNull
+    ?.takeIf { it.isNotBlank() }
+val releasePassword = providers.environmentVariable("JL_ANDROID_KEYSTORE_PASSWORD").orNull
+    ?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.example.projeto_jl_serralheria"
     compileSdk = flutter.compileSdkVersion
@@ -21,7 +28,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.projeto_jl_serralheria"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -31,11 +37,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseKeystore
+            storeType = "PKCS12"
+            keyAlias = releaseKeyAlias
+            storePassword = releasePassword
+            keyPassword = releasePassword
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+val releaseSigningConfigured =
+    releaseKeystore?.isFile == true && releaseKeyAlias != null && releasePassword != null
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(releaseSigningConfigured) {
+            "Configure a assinatura release com JL_ANDROID_KEYSTORE, " +
+                "JL_ANDROID_KEY_ALIAS e JL_ANDROID_KEYSTORE_PASSWORD."
         }
     }
 }

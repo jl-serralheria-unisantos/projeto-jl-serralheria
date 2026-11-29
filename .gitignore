@@ -46,3 +46,7 @@ Thumbs.db
 # Arquivos sensíveis
 .env
 .env.*
+*.jks
+*.keystore
+*.p12
+*.dpapi.xml
