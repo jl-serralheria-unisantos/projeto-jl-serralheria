@@ -9,6 +9,9 @@ import 'package:projeto_jl_serralheria/features/clientes/pages/clientes_list_pag
 
 class _Estado extends ChangeNotifier implements AppState {
   @override
+  CargaColecao cargaDe(ColecaoDados colecao) => CargaColecao(temDados: true);
+
+  @override
   final clientes = <Cliente>[];
   final gravacoes = <Cliente>[];
   Completer<void>? espera;

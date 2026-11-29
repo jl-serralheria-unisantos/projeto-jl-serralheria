@@ -7,6 +7,8 @@ import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../data/repositories/gravacoes_firestore.dart';
 import '../../../shared/calculo_orcamento.dart';
 import '../../../shared/formatters.dart';
+import '../../../shared/estados_de_lista.dart';
+import '../../../shared/seletor_cadastro.dart';
 import 'orcamento_detalhe_page.dart';
 
 class OrcamentoFormPage extends StatefulWidget {
@@ -37,7 +39,6 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
   bool _resultadoDesconhecido = false;
   bool _carregouOrcamentoInicial = false;
   bool _atualizarDadosCliente = false;
-  bool _selecionouClienteInicial = false;
   Orcamento? _anterior;
   ClienteSnapshot? _contatoExibido;
   MotivoGravacao? _conflito;
@@ -55,7 +56,10 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
     final anterior = _anterior;
     final clientes = {
       for (final cliente in _state.clientes)
-        if (cliente.id != null && !cliente.arquivado) cliente.id!: cliente.nome,
+        if (cliente.id != null &&
+            !cliente.arquivado &&
+            cliente.versaoEdicao >= 0)
+          cliente.id!: cliente.nome,
     };
     if (anterior != null) {
       final id = anterior.clienteId;
@@ -103,11 +107,11 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
         if (orcamentoId != null && !_carregouOrcamentoInicial) {
           return Scaffold(
             appBar: AppBar(title: const Text('Editar orçamento')),
-            body: Center(
-              child: state.carregando
-                  ? const CircularProgressIndicator()
-                  : const Text('Orçamento não encontrado.'),
-            ),
+            body:
+                state.cargaDe(ColecaoDados.orcamentos).temDados &&
+                    state.cargaDe(ColecaoDados.orcamentos).erro == null
+                ? const Center(child: Text('Orçamento não encontrado.'))
+                : AvisoColecao(state, ColecaoDados.orcamentos),
           );
         }
 
@@ -122,13 +126,18 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
         }
         final criandoRevisao = anterior?.conteudoProtegido ?? false;
         final clientes = _clientesDisponiveis;
-        if (!_editando && !_selecionouClienteInicial && clientes.isNotEmpty) {
-          _selecionouClienteInicial = true;
-          _clienteId = clientes.keys.first;
-          _contatoExibido = _contatoDoCadastro(_clienteId);
-        } else if (!clientes.containsKey(_clienteId)) {
-          _clienteId = null;
-          _contatoExibido = null;
+        final podeSalvar = _editando
+            ? state.podeEditarOrcamento
+            : state.podeCriarOrcamento;
+        if (anterior?.historicoInconsistente == true) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Editar orçamento')),
+            body: const Center(
+              child: Text(
+                'Confira os problemas do registro na tela de detalhes.',
+              ),
+            ),
+          );
         }
         return Scaffold(
           appBar: AppBar(
@@ -141,8 +150,8 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
             ),
           ),
           body: SafeArea(
-            child: clientes.isEmpty
-                ? const _SemClientes()
+            child: !_editando && !state.cargaDe(ColecaoDados.clientes).temDados
+                ? AvisoColecao(state, ColecaoDados.clientes)
                 : Form(
                     key: _formKey,
                     child: LayoutBuilder(
@@ -156,6 +165,14 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  AvisoColecao(state, ColecaoDados.clientes),
+                                  if (_editando)
+                                    AvisoColecao(
+                                      state,
+                                      ColecaoDados.orcamentos,
+                                    ),
+                                  if (clientes.isEmpty && podeSalvar)
+                                    const _SemClientes(),
                                   Text(
                                     criandoRevisao
                                         ? 'Ao salvar, você criará a revisão ${anterior!.revisao + 1}. A versão anterior ficará disponível no histórico.'
@@ -209,8 +226,10 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                         setState(() => _itens.remove(item)),
                                   ),
                                   const SizedBox(height: 20),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
+                                  Wrap(
+                                    alignment: WrapAlignment.end,
+                                    spacing: 8,
+                                    runSpacing: 8,
                                     children: [
                                       TextButton(
                                         onPressed: () =>
@@ -221,10 +240,11 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
                                               : 'Cancelar',
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
                                       FilledButton.icon(
                                         onPressed:
-                                            _salvando || _conflito != null
+                                            _salvando ||
+                                                _conflito != null ||
+                                                !podeSalvar
                                             ? null
                                             : () => _salvar(context),
                                         icon: const Icon(Icons.save_outlined),
@@ -305,16 +325,44 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
         anterior?.clienteId == _clienteId &&
         _clienteId != null &&
         _state.clientes.any((cliente) => cliente.id == _clienteId);
+    void selecionarCliente(String? value) => setState(() {
+      _clienteId = value;
+      _atualizarDadosCliente = false;
+      _contatoExibido = value == anterior?.clienteId
+          ? anterior?.clienteSnapshot ?? _contatoDoCadastro(value)
+          : _contatoDoCadastro(value);
+    });
     return _DadosOrcamento(
       clientes: clientes,
-      clienteId: _clienteId,
-      onClienteChanged: (value) => setState(() {
-        _clienteId = value;
-        _atualizarDadosCliente = false;
-        _contatoExibido = value == anterior?.clienteId
-            ? anterior?.clienteSnapshot ?? _contatoDoCadastro(value)
-            : _contatoDoCadastro(value);
-      }),
+      clienteId: clientes.containsKey(_clienteId) ? _clienteId : null,
+      onClienteChanged: selecionarCliente,
+      buscarCliente: () async {
+        final telefones = {
+          for (final cliente in _state.clientes) cliente.id: cliente.telefone,
+        };
+        final selecionado = await escolherCadastro(
+          context,
+          titulo: 'Selecione um cliente',
+          buscarTelefone: true,
+          opcoes: [
+            for (final entrada in clientes.entries)
+              (
+                id: entrada.key,
+                nome: entrada.value,
+                detalhe:
+                    entrada.key == anterior?.clienteId &&
+                        anterior?.clienteSnapshot != null
+                    ? anterior!.clienteSnapshot!.telefone
+                    : telefones[entrada.key] ?? '',
+              ),
+          ],
+        );
+        if (mounted &&
+            selecionado != null &&
+            _clientesDisponiveis.containsKey(selecionado)) {
+          selecionarCliente(selecionado);
+        }
+      },
       contato: _contatoExibido,
       atualizarContato: podeAtualizarContato
           ? CheckboxListTile(
@@ -385,13 +433,21 @@ class _OrcamentoFormPageState extends State<OrcamentoFormPage> {
   }
 
   String _tipoInicialParaNovoItem(AppState state) {
-    if (state.produtosAtivos.isNotEmpty) return 'produto';
-    if (state.servicosAtivos.isNotEmpty) return 'servico';
+    if (state.podeUsarCatalogo('produto') && state.produtosAtivos.isNotEmpty) {
+      return 'produto';
+    }
+    if (state.podeUsarCatalogo('servico') && state.servicosAtivos.isNotEmpty) {
+      return 'servico';
+    }
     return 'manual';
   }
 
   Future<void> _salvar(BuildContext context) async {
-    if (_salvando || _conflito != null) return;
+    if (_salvando ||
+        _conflito != null ||
+        !(_editando ? _state.podeEditarOrcamento : _state.podeCriarOrcamento)) {
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     if (_itens.isEmpty) {
@@ -614,6 +670,7 @@ class _DadosOrcamento extends StatelessWidget {
     required this.clientes,
     required this.clienteId,
     required this.onClienteChanged,
+    required this.buscarCliente,
     required this.subtotalCentavos,
     required this.descontoController,
     required this.validadeController,
@@ -627,6 +684,7 @@ class _DadosOrcamento extends StatelessWidget {
   final Map<String, String> clientes;
   final String? clienteId;
   final ValueChanged<String?> onClienteChanged;
+  final VoidCallback buscarCliente;
   final BigInt? subtotalCentavos;
   final TextEditingController descontoController;
   final TextEditingController validadeController;
@@ -651,23 +709,48 @@ class _DadosOrcamento extends StatelessWidget {
               ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              key: ValueKey(clienteId),
-              initialValue: clienteId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Cliente'),
-              items: clientes.entries.map((cliente) {
-                return DropdownMenuItem<String>(
-                  value: cliente.key,
-                  child: Text(cliente.value, overflow: TextOverflow.ellipsis),
-                );
-              }).toList(),
-              validator: (value) {
-                if (value == null) return 'Selecione um cliente.';
-                return null;
-              },
-              onChanged: onClienteChanged,
-            ),
+            if (clientes.length > 25)
+              FormField<String>(
+                key: ValueKey(clienteId),
+                initialValue: clienteId,
+                validator: (valor) =>
+                    valor == null ? 'Selecione um cliente.' : null,
+                builder: (campo) => OutlinedButton.icon(
+                  onPressed: buscarCliente,
+                  icon: const Icon(Icons.search),
+                  label: Text(
+                    campo.errorText ??
+                        clientes[clienteId] ??
+                        'Selecione um cliente',
+                  ),
+                ),
+              )
+            else
+              DropdownButtonFormField<String>(
+                key: ValueKey(clienteId),
+                initialValue: clienteId,
+                isExpanded: true,
+                hint: const Text('Selecione um cliente'),
+                decoration: InputDecoration(
+                  labelText: 'Cliente',
+                  suffixIcon: IconButton(
+                    tooltip: 'Pesquisar cliente',
+                    onPressed: buscarCliente,
+                    icon: const Icon(Icons.search),
+                  ),
+                ),
+                items: clientes.entries.map((cliente) {
+                  return DropdownMenuItem<String>(
+                    value: cliente.key,
+                    child: Text(cliente.value, overflow: TextOverflow.ellipsis),
+                  );
+                }).toList(),
+                validator: (value) {
+                  if (value == null) return 'Selecione um cliente.';
+                  return null;
+                },
+                onChanged: onClienteChanged,
+              ),
             ?atualizarContato,
             if (contato case final cliente?)
               Text(
@@ -830,7 +913,13 @@ class _ResumoLinha extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
         ],
       ),
     );
@@ -905,8 +994,12 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final produtos = _state.produtosAtivos;
-    final servicos = _state.servicosAtivos;
+    final produtos = _state.produtosAtivos
+        .where((p) => _state.podeUsarCatalogo('produto'))
+        .toList();
+    final servicos = _state.servicosAtivos
+        .where((s) => _state.podeUsarCatalogo('servico'))
+        .toList();
     final original = widget.item;
     final manterOrigem =
         original != null &&
@@ -914,6 +1007,8 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
         original.origemId == _origemId;
 
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      scrollable: true,
       title: Text(widget.item == null ? 'Adicionar item' : 'Editar item'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
@@ -926,17 +1021,24 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                 DropdownButtonFormField<String>(
                   key: ValueKey(('tipo', _revisaoSelecao)),
                   initialValue: _tipo,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Tipo de item'),
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: 'produto',
-                      child: Text('Produto do catálogo'),
+                      enabled:
+                          _state.podeUsarCatalogo('produto') ||
+                          _tipo == 'produto',
+                      child: const Text('Produto do catálogo'),
                     ),
                     DropdownMenuItem(
                       value: 'servico',
-                      child: Text('Serviço recorrente'),
+                      enabled:
+                          _state.podeUsarCatalogo('servico') ||
+                          _tipo == 'servico',
+                      child: const Text('Serviço recorrente'),
                     ),
-                    DropdownMenuItem(
+                    const DropdownMenuItem(
                       value: 'manual',
                       child: Text('Item manual'),
                     ),
@@ -959,7 +1061,44 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                     key: ValueKey(('produto', _revisaoSelecao)),
                     initialValue: _origemId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Produto'),
+                    decoration: InputDecoration(
+                      labelText: 'Produto',
+                      suffixIcon: IconButton(
+                        tooltip: 'Pesquisar produto',
+                        icon: const Icon(Icons.search),
+                        onPressed: produtos.isEmpty
+                            ? null
+                            : () async {
+                                final valor = await escolherCadastro(
+                                  context,
+                                  titulo: 'Selecionar produto',
+                                  opcoes: [
+                                    for (final item in produtos)
+                                      if (item.id != null)
+                                        (
+                                          id: item.id!,
+                                          nome: item.nome,
+                                          detalhe: [
+                                            if (item.codigo != null)
+                                              item.codigo!,
+                                            item.categoria,
+                                          ].join(' • '),
+                                        ),
+                                  ],
+                                );
+                                if (!mounted ||
+                                    valor == null ||
+                                    valor == _origemId ||
+                                    !_state.podeUsarCatalogo('produto')) {
+                                  return;
+                                }
+                                _trocarSelecao(() {
+                                  _origemId = valor;
+                                  _aplicarProduto(valor);
+                                });
+                              },
+                      ),
+                    ),
                     items: [
                       for (final produto in produtos)
                         DropdownMenuItem<String>(
@@ -998,7 +1137,40 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                     key: ValueKey(('servico', _revisaoSelecao)),
                     initialValue: _origemId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Serviço'),
+                    decoration: InputDecoration(
+                      labelText: 'Serviço',
+                      suffixIcon: IconButton(
+                        tooltip: 'Pesquisar serviço',
+                        icon: const Icon(Icons.search),
+                        onPressed: servicos.isEmpty
+                            ? null
+                            : () async {
+                                final valor = await escolherCadastro(
+                                  context,
+                                  titulo: 'Selecionar serviço',
+                                  opcoes: [
+                                    for (final item in servicos)
+                                      if (item.id != null)
+                                        (
+                                          id: item.id!,
+                                          nome: item.nome,
+                                          detalhe: item.unidade,
+                                        ),
+                                  ],
+                                );
+                                if (!mounted ||
+                                    valor == null ||
+                                    valor == _origemId ||
+                                    !_state.podeUsarCatalogo('servico')) {
+                                  return;
+                                }
+                                _trocarSelecao(() {
+                                  _origemId = valor;
+                                  _aplicarServico(valor);
+                                });
+                              },
+                      ),
+                    ),
                     items: [
                       for (final servico in servicos)
                         DropdownMenuItem<String>(
@@ -1048,10 +1220,10 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                   },
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
+                Builder(
+                  builder: (context) {
+                    final campos = [
+                      TextFormField(
                         controller: _quantidadeController,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -1069,10 +1241,7 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                           return null;
                         },
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
+                      TextFormField(
                         controller: _unidadeController,
                         decoration: const InputDecoration(labelText: 'Unidade'),
                         validator: (value) {
@@ -1082,10 +1251,7 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                           return null;
                         },
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
+                      TextFormField(
                         controller: _valorController,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -1104,8 +1270,21 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
                           return null;
                         },
                       ),
-                    ),
-                  ],
+                    ];
+                    final largura = MediaQuery.sizeOf(context).width;
+                    final larguraMinima =
+                        480 +
+                        18 * (MediaQuery.textScalerOf(context).scale(16) - 16);
+                    return largura < larguraMinima
+                        ? Column(spacing: 12, children: campos)
+                        : Row(
+                            spacing: 12,
+                            children: [
+                              for (final campo in campos)
+                                Expanded(child: campo),
+                            ],
+                          );
+                  },
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -1211,6 +1390,17 @@ class _OrcamentoItemDialogState extends State<_OrcamentoItemDialog> {
 
   void _aplicar() {
     if (_confirmandoTroca || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!_state.podeUsarCatalogo(_tipo) &&
+        (widget.item?.tipo != _tipo || widget.item?.origemId != _origemId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Catálogo indisponível. Recarregue ou escolha um item manual.',
+          ),
+        ),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     final detalhes = _detalhesController.text.trim();
     FocusScope.of(context).unfocus();
@@ -1253,14 +1443,15 @@ class _ItensSection extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    'Itens do orçamento',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                Text(
+                  'Itens do orçamento',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 FilledButton.icon(
@@ -1316,8 +1507,6 @@ class _ItensSection extends StatelessWidget {
                               children: [
                                 Text(
                                   item.descricao,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                   ),
@@ -1326,35 +1515,30 @@ class _ItensSection extends StatelessWidget {
                                 Text(
                                   '${quantidadeText(item.quantidade)} ${item.unidade} × ${formatMoney(item.valorUnitario)}',
                                 ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  formatMoney(item.subtotal),
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Wrap(
+                                  spacing: 2,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Editar item',
+                                      icon: const Icon(Icons.edit_outlined),
+                                      onPressed: () => onEdit(item),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Remover item',
+                                      icon: const Icon(Icons.delete_outline),
+                                      onPressed: () => onDelete(item),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                formatMoney(item.subtotal),
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                              Wrap(
-                                spacing: 2,
-                                children: [
-                                  IconButton(
-                                    tooltip: 'Editar item',
-                                    icon: const Icon(Icons.edit_outlined),
-                                    onPressed: () => onEdit(item),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Remover item',
-                                    icon: const Icon(Icons.delete_outline),
-                                    onPressed: () => onDelete(item),
-                                  ),
-                                ],
-                              ),
-                            ],
                           ),
                         ],
                       ),

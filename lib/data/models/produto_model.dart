@@ -1,3 +1,5 @@
+import 'versao_edicao.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'campo_monetario.dart';
@@ -43,7 +45,7 @@ class Produto {
 
   Produto.fromMap(String documentId, Map<String, dynamic> map)
     : id = documentId,
-      versaoEdicao = (map['versao_edicao'] as int?) ?? 0,
+      versaoEdicao = lerVersaoEdicao(map),
       nome = _stringValue(map['nome'], fallback: 'Produto sem nome'),
       codigo = _optionalString(map['codigo']),
       categoria = _stringValue(map['categoria'], fallback: 'Avulso'),

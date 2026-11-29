@@ -6,6 +6,7 @@ import '../../../data/models/orcamento_model.dart';
 import '../../../data/repositories/orcamento_repository.dart';
 import '../../../shared/firebase_failure.dart';
 import '../../../shared/formatters.dart';
+import '../../../shared/estados_de_lista.dart';
 import '../../pdf/services/pdf_service.dart';
 import 'orcamento_form_page.dart';
 
@@ -43,11 +44,14 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
       listenable: _state,
       builder: (context, _) {
         final orcamento = _state.orcamentoPorId(widget.orcamentoId);
+        final carga = _state.cargaDe(ColecaoDados.orcamentos);
 
         if (orcamento == null) {
           return Scaffold(
             appBar: AppBar(title: const Text('Orçamento')),
-            body: const Center(child: Text('Orçamento não encontrado.')),
+            body: carga.temDados && carga.erro == null
+                ? const Center(child: Text('Orçamento não encontrado.'))
+                : AvisoColecao(_state, ColecaoDados.orcamentos),
           );
         }
 
@@ -56,12 +60,19 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
             _state.clientePorId(orcamento.clienteId)?.arquivado ?? false;
         final cadeiaInconsistente = _state.cadeiaInconsistente(orcamento);
         final ocupado = _emitindoPdf || _alterandoStatus || _excluindo;
-        final acoesPdfBloqueadas = ocupado || _recarregamentoPdfPendente;
+        final indisponivel =
+            !carga.podeGravar || orcamento.historicoInconsistente;
+        final acoesPdfBloqueadas =
+            ocupado || _recarregamentoPdfPendente || indisponivel;
         final theme = Theme.of(context);
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(_tituloOrcamento(cliente, orcamento)),
+            title: Text(
+              _tituloOrcamento(cliente, orcamento),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             actions: [
               IconButton(
                 tooltip: orcamento.conteudoProtegido
@@ -69,7 +80,9 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                     : 'Editar orçamento',
                 icon: const Icon(Icons.edit_outlined),
                 onPressed:
-                    orcamento.id == null ||
+                    indisponivel ||
+                        !_state.podeEditarOrcamento ||
+                        orcamento.id == null ||
                         !orcamento.vigente ||
                         ocupado ||
                         cadeiaInconsistente
@@ -80,7 +93,7 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                 IconButton(
                   tooltip: 'Excluir orçamento',
                   icon: const Icon(Icons.delete_outline),
-                  onPressed: ocupado
+                  onPressed: ocupado || indisponivel
                       ? null
                       : () => _confirmarExclusao(context, orcamento),
                 ),
@@ -95,6 +108,35 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      AvisoColecao(_state, ColecaoDados.orcamentos),
+                      if (orcamento.historicoInconsistente ||
+                          orcamento.valoresParaRevisar)
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Registro histórico a revisar',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                if (!orcamento.metadadosRevisaoValidos)
+                                  const Text('Metadados de revisão inválidos'),
+                                if (orcamento.valoresParaRevisar)
+                                  const Text('Confira os valores registrados.'),
+                                for (final problema
+                                    in orcamento.problemasHistoricos)
+                                  Text(problema),
+                                if (!orcamento.statusConhecido &&
+                                    orcamento.status.isNotEmpty)
+                                  Text(
+                                    'Status registrado — ${orcamento.status}',
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.all(18),
@@ -111,6 +153,7 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                                 tentativasStatus: _tentativasStatus,
                                 onStatus:
                                     ocupado ||
+                                        indisponivel ||
                                         !orcamento.vigente ||
                                         cadeiaInconsistente
                                     ? null
@@ -231,14 +274,16 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                                           const SizedBox(height: 4),
                                           Text('Detalhes no PDF: $detalhes'),
                                         ],
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          formatMoney(item.subtotal),
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                        ),
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    formatMoney(item.subtotal),
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w900),
                                   ),
                                 ],
                               ),
@@ -254,35 +299,42 @@ class _OrcamentoDetalhePageState extends State<OrcamentoDetalhePage> {
                             children: [
                               _TotalLinha(
                                 label: 'Subtotal',
-                                value: formatMoney(orcamento.subtotal),
+                                value: orcamento.historicoInconsistente
+                                    ? '—'
+                                    : formatMoney(orcamento.subtotal),
                               ),
                               _TotalLinha(
                                 label: 'Desconto',
                                 value: formatMoney(orcamento.desconto),
                               ),
                               const Divider(height: 24),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
+                              SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  spacing: 12,
+                                  runSpacing: 4,
+                                  children: [
+                                    Text(
                                       'Valor final',
                                       style: theme.textTheme.titleLarge
                                           ?.copyWith(
                                             fontWeight: FontWeight.w800,
                                           ),
                                     ),
-                                  ),
-                                  Text(
-                                    orcamento.requerRevisao
-                                        ? 'Histórico: ${formatMoney(orcamento.valorFinal)}'
-                                        : formatMoney(orcamento.valorFinal),
-                                    style: theme.textTheme.headlineSmall
-                                        ?.copyWith(
-                                          color: const Color(0xFF2F6F63),
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                  ),
-                                ],
+                                    Text(
+                                      orcamento.historicoInconsistente ||
+                                              orcamento.valoresParaRevisar
+                                          ? 'Histórico: ${formatMoney(orcamento.valorFinal)}'
+                                          : formatMoney(orcamento.valorFinal),
+                                      style: theme.textTheme.headlineSmall
+                                          ?.copyWith(
+                                            color: const Color(0xFF2F6F63),
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -561,7 +613,9 @@ class _StatusResumo extends StatelessWidget {
       children: [
         DropdownButtonFormField<String>(
           key: ValueKey((orcamento.status, tentativasStatus)),
-          initialValue: orcamento.status,
+          initialValue: orcamento.statusConhecido ? orcamento.status : null,
+          isExpanded: true,
+          hint: const Text('Status a revisar'),
           decoration: const InputDecoration(labelText: 'Status'),
           items: const [
             DropdownMenuItem(value: 'em_aberto', child: Text('Em aberto')),
@@ -659,7 +713,13 @@ class _TotalLinha extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
         ],
       ),
     );

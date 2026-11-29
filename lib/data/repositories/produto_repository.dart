@@ -10,7 +10,9 @@ class ProdutoRepository {
       criarCadastro(_col, produto.toFirestore(), operacaoId);
 
   Future<List<Produto>> listarTodos() async {
-    final snapshot = await _col.orderBy('nome').get();
+    final snapshot = await _col
+        .orderBy('nome')
+        .get(const GetOptions(source: Source.server));
     final lista = snapshot.docs.map(Produto.fromFirestore).toList();
     // Ordena localmente por categoria depois nome (evita índice composto)
     lista.sort((a, b) {

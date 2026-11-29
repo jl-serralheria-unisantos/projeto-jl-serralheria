@@ -9,6 +9,15 @@ import 'package:projeto_jl_serralheria/features/orcamentos/pages/orcamento_form_
 
 class _EstadoDeTeste extends ChangeNotifier implements AppState {
   @override
+  CargaColecao cargaDe(ColecaoDados colecao) => CargaColecao(temDados: true);
+
+  @override
+  bool get podeEditarOrcamento => true;
+
+  @override
+  bool podeUsarCatalogo(String tipo) => true;
+
+  @override
   final clientes = [Cliente(id: 'c', nome: 'Cliente', telefone: '')];
   @override
   final produtosAtivos = [

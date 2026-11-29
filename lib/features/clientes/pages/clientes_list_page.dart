@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../app_state.dart';
 import '../../../data/operacoes/criacoes_pendentes.dart';
 import '../../../shared/dialogo_cadastro.dart';
+import '../../../shared/busca_cadastros.dart';
+import '../../../shared/estados_de_lista.dart';
 import '../../../data/models/cliente_model.dart';
 
 class ClientesListPage extends StatefulWidget {
@@ -38,19 +40,23 @@ class _ClientesListPageState extends State<ClientesListPage> {
   }
 
   Widget _buildContent(BuildContext context, AppState state) {
+    final carga = state.cargaDe(ColecaoDados.clientes);
+    final termo = normalizarBusca(_busca);
     final clientes = state.clientes
-        .where((cliente) {
-          final termo = _busca.toLowerCase();
-          return cliente.nome.toLowerCase().contains(termo) ||
-              cliente.telefone.toLowerCase().contains(termo) ||
-              (cliente.endereco ?? '').toLowerCase().contains(termo);
-        })
+        .where((item) => combinaCliente(item, termo, incluirEndereco: true))
         .toList(growable: false);
+    final filtrando = termo.isNotEmpty;
+    void limparBusca() {
+      _buscaController.clear();
+      setState(() {
+        _busca = '';
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Clientes')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _abrirFormulario(context),
+        onPressed: carga.podeGravar ? () => _abrirFormulario(context) : null,
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Novo cliente'),
       ),
@@ -63,29 +69,35 @@ class _ClientesListPageState extends State<ClientesListPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Cadastro de clientes',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  AvisoColecao(state, ColecaoDados.clientes),
+                  if (carga.temDados)
+                    CampoBusca(
+                      controller: _buscaController,
+                      rotulo: 'Buscar nome ou telefone',
+                      onChanged: (value) => setState(() => _busca = value),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Registre dados básicos para reutilizar em novos orçamentos.',
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _buscaController,
-                    onChanged: (value) => setState(() => _busca = value),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      labelText: 'Buscar por nome, telefone ou endereço',
-                    ),
-                  ),
                   const SizedBox(height: 16),
                   Expanded(
-                    child: clientes.isEmpty
+                    child: !carga.temDados
+                        ? const SizedBox.shrink()
+                        : clientes.isEmpty &&
+                              filtrando &&
+                              state.clientes.isNotEmpty
+                        ? Center(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('Nenhum resultado para a busca.'),
+                                  TextButton(
+                                    onPressed: limparBusca,
+                                    child: const Text('Limpar filtros'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : clientes.isEmpty
                         ? _EmptyClientes(
                             onCreate: () => _abrirFormulario(context),
                           )
@@ -114,7 +126,9 @@ class _ClientesListPageState extends State<ClientesListPage> {
                                   ),
                                   subtitle: Text(
                                     [
-                                      if (cliente.arquivado) 'Arquivado',
+                                      cliente.arquivado ? 'Arquivado' : 'Ativo',
+                                      if (cliente.versaoEdicao < 0)
+                                        'Cadastro a revisar',
                                       cliente.telefone,
                                       if ((cliente.endereco ?? '').isNotEmpty)
                                         cliente.endereco!,
@@ -122,11 +136,12 @@ class _ClientesListPageState extends State<ClientesListPage> {
                                           .isNotEmpty)
                                         cliente.observacoes!,
                                     ].join(' • '),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   trailing: PopupMenuButton<String>(
                                     tooltip: 'Ações do cliente',
+                                    enabled:
+                                        carga.podeGravar &&
+                                        cliente.versaoEdicao >= 0,
                                     onSelected: (value) {
                                       if (value == 'edit') {
                                         _abrirFormulario(context, cliente);
@@ -229,6 +244,23 @@ class _ClientesListPageState extends State<ClientesListPage> {
                     return null;
                   },
                 ),
+                ListenableBuilder(
+                  listenable: Listenable.merge([
+                    nomeController,
+                    telefoneController,
+                  ]),
+                  builder: (context, _) =>
+                      possuiClienteSemelhante(
+                        state.clientes,
+                        id: cliente?.id,
+                        nome: nomeController.text,
+                        telefone: telefoneController.text,
+                      )
+                      ? const Text(
+                          'Possível cadastro semelhante. Confira o nome ou telefone antes de salvar.',
+                        )
+                      : const SizedBox.shrink(),
+                ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: enderecoController,
@@ -250,6 +282,9 @@ class _ClientesListPageState extends State<ClientesListPage> {
           ),
         ),
         gravar: () async {
+          if (!state.cargaDe(ColecaoDados.clientes).podeGravar) {
+            throw StateError('Recarregue os dados antes de salvar.');
+          }
           final novoCliente = Cliente(
             id: cliente?.id,
             versaoEdicao: cliente?.versaoEdicao ?? 0,
@@ -301,7 +336,8 @@ class _ClientesListPageState extends State<ClientesListPage> {
       },
     );
 
-    if (confirmado ?? false) {
+    if (confirmado == true &&
+        _state.cargaDe(ColecaoDados.clientes).podeGravar) {
       try {
         await state.definirArquivamentoCliente(
           cliente.id!,
