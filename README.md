@@ -1,37 +1,39 @@
-# Projeto JL Serralheria - Aplicativo Flutter
+# JL Serralheria — Aplicativo de orçamentos
 
-Aplicativo mobile desenvolvido em Flutter para apoiar a rotina de uma serralheria no cadastro de clientes, produtos, serviços e geração de orçamentos.
+**Projeto Curricular de Extensão (PCE) | Sistemas de Informação — Universidade Católica de Santos | 2026**
 
-O sistema permite montar orçamentos com produtos, serviços e itens manuais, calcular subtotal, desconto e valor final, além de gerar e compartilhar o PDF do orçamento.
+Versão **1.0.0** — código consolidado para a entrega acadêmica; APK release assinado para homologação.
+
+O JL Serralheria foi desenvolvido para simplificar a elaboração e o gerenciamento de orçamentos de uma serralheria. O aplicativo centraliza clientes, produtos e serviços, reduz a necessidade de cálculos manuais e permite gerar propostas em PDF para envio aos clientes.
+
+A solução foi projetada para um único usuário autorizado, com foco em mobilidade, facilidade de uso e baixo custo operacional. A proposta inicial de armazenamento local com SQLite evoluiu para a persistência em nuvem com Cloud Firestore.
+
+## Funcionalidades implementadas
+
+| Módulo | Funcionalidades |
+| --- | --- |
+| Clientes | Cadastro, listagem, busca por nome ou telefone, edição, arquivamento e reativação. O histórico dos orçamentos permanece preservado. |
+| Produtos | Cadastro, listagem, busca por código, nome ou categoria, edição de preços e demais dados, desativação e reativação. |
+| Serviços | Cadastro, listagem, busca, edição de valores e demais dados, desativação e reativação. |
+| Orçamentos | Seleção explícita do cliente, inclusão de produtos, serviços e itens manuais, quantidades fracionárias, valores unitários, subtotais, desconto, validade e valor final. |
+| Histórico | Consulta de propostas, alteração de status (Em aberto, Enviado, Aprovado ou Recusado), edição de rascunhos e criação de revisões numeradas de propostas protegidas. |
+| PDF | Geração, visualização e compartilhamento da versão selecionada, preservando os dados registrados e separando observações internas das informações destinadas ao cliente. |
+| Painel | Acesso aos módulos, propostas recentes e resumo financeiro das versões vigentes não recusadas, com indicação de dados indisponíveis, desatualizados ou parciais. |
+| Segurança e confiabilidade | Login por e-mail e senha restrito ao proprietário autorizado, regras de acesso, controle de conflitos de edição e consulta de gravações pendentes para prevenir duplicidades em reenvios. |
+| Usabilidade | Layout adaptável a telas menores, fontes ampliadas, buscas normalizadas e carregamento independente das coleções. |
+
+Os cadastros são arquivados ou desativados em vez de excluídos fisicamente, para preservar os vínculos históricos. Apenas rascunhos de orçamento elegíveis podem ser excluídos, mantendo um recibo técnico da operação.
 
 ## Tecnologias utilizadas
 
-- Flutter
-- Dart
-- Firebase
-- Cloud Firestore
-- PDF/Printing
-- Intl
-- Git/GitHub
-
-## Funcionalidades
-
-- Cadastro, edição, listagem e exclusão de clientes
-- Cadastro, edição, listagem e exclusão de produtos
-- Cadastro, edição, listagem e exclusão de serviços
-- Criação de orçamento
-- Seleção de cliente no orçamento
-- Adição de produtos ao orçamento
-- Adição de serviços ao orçamento
-- Adição de itens manuais ao orçamento
-- Cálculo de subtotal
-- Aplicação de desconto
-- Cálculo do valor final
-- Listagem de orçamentos
-- Detalhamento de orçamento
-- Alteração de status do orçamento
-- Geração de PDF do orçamento
-- Compartilhamento do PDF
+- **Flutter e Dart:** interfaces, modelos e regras de negócio.
+- **Firebase Authentication:** identificação da conta autorizada.
+- **Cloud Firestore:** persistência de clientes, produtos, serviços e orçamentos; consultas, transações e regras de segurança.
+- **pdf e printing:** geração, visualização e compartilhamento de propostas.
+- **intl:** formatação de datas e valores monetários.
+- **crypto e web:** identificação de conteúdo por SHA-256 e marcadores de operações na versão Web.
+- **Flutter Test e Firebase Emulator Suite:** testes automatizados e de integração.
+- **Git e GitHub:** controle de versões e colaboração.
 
 ## Estrutura principal
 
@@ -66,10 +68,10 @@ git clone https://github.com/jl-serralheria-unisantos/projeto-jl-serralheria.git
 cd projeto-jl-serralheria
 ```
 
-Entre na branch de desenvolvimento:
+A branch padrão `main` contém a versão consolidada para avaliação. Para contribuir com o desenvolvimento, utilize `develop` e siga o fluxo de branches descrito abaixo.
 
 ```bash
-git checkout develop
+git checkout main
 git pull
 ```
 
@@ -79,11 +81,13 @@ Instale as dependências:
 flutter pub get
 ```
 
-Execute o projeto:
+Antes de executar, configure o arquivo local `.env.owner.json` conforme a seção [Firebase](#firebase). A aplicação exige uma conta autorizada e conexão com os serviços Firebase; o acesso ao código-fonte público não concede acesso aos dados da serralheria.
 
 ```bash
 flutter run --dart-define-from-file=.env.owner.json
 ```
+
+Para executar no Chrome, utilize `flutter run -d chrome --dart-define-from-file=.env.owner.json`. Para a avaliação, utilize a demonstração com dados fictícios ou os testes isolados descritos abaixo. Não compartilhe senhas, arquivos de assinatura ou dados de clientes reais.
 
 ## Firebase
 
@@ -197,42 +201,50 @@ feature/nome-da-tarefa -> develop
 
 ## Critérios de teste manual
 
-Antes de considerar a entrega pronta, testar:
+Utilize dados fictícios em ambiente autorizado de testes:
 
-- Criar cliente
-- Editar cliente
-- Excluir cliente sem orçamento vinculado
-- Criar produto
-- Editar produto
-- Excluir produto
-- Criar serviço
-- Editar serviço
-- Excluir serviço
-- Criar orçamento
-- Selecionar cliente
-- Adicionar produto ao orçamento
-- Adicionar serviço ao orçamento
-- Adicionar item manual
-- Aplicar desconto
-- Salvar orçamento
-- Abrir detalhe do orçamento
-- Alterar status do orçamento
-- Visualizar PDF
-- Compartilhar PDF
+- Entrar com a conta autorizada e verificar o carregamento dos módulos.
+- Cadastrar, editar, pesquisar, arquivar e reativar clientes.
+- Cadastrar, editar, pesquisar, desativar e reativar produtos e serviços.
+- Criar orçamento, selecionar explicitamente o cliente e adicionar produtos, serviços e itens manuais.
+- Conferir quantidades, valores unitários, subtotais, desconto, validade e total.
+- Salvar, consultar detalhes e alterar o status do orçamento.
+- Visualizar e compartilhar o PDF, conferindo que as observações internas não são incluídas.
+- Editar uma proposta protegida e conferir a nova revisão e a preservação do histórico.
+- Verificar a indicação de dados indisponíveis ou desatualizados em caso de falha de carregamento.
 
 ## Geração de APK para Android
 
 Consulte o [guia de entrega Android v1.0.0](docs/entrega-android.md) para configurar a assinatura release, compilar com a conta correta, verificar o APK e instalar ou atualizar o aplicativo.
 
-## Status atual
+## Situação da entrega v1.0.0
 
-O projeto está na fase de integração final das funcionalidades principais:
+A versão consolidada contempla as funcionalidades centrais descritas na documentação final do PCE (2ª entrega). O código da entrega acadêmica foi integrado à branch `main`.
 
-- Cadastros principais encaminhados
-- Orçamentos implementados
-- PDF integrado ao detalhe do orçamento
-- Documentação em atualização
-- Testes manuais pendentes para validação final
+### Validações registradas pela equipe
+
+| Verificação | Resultado registrado |
+| --- | --- |
+| Testes Flutter | 121 testes aprovados |
+| Análise estática | `flutter analyze` sem problemas |
+| Regras de segurança | Validadas no Firebase Emulator Suite |
+| Integração Web | 24 cenários aprovados no Chrome com o SDK real e dados fictícios |
+| Compilação | Web release, Android debug e APK Android release assinado |
+| APK de homologação | Versão 1.0.0, Android 7.0 (API 24) ou superior |
+
+Evidências: [PR #14 — usabilidade e desempenho](https://github.com/jl-serralheria-unisantos/projeto-jl-serralheria/pull/14) e [PR #15 — preparação da entrega Android](https://github.com/jl-serralheria-unisantos/projeto-jl-serralheria/pull/15).
+
+As regras de segurança atualizadas foram publicadas no ambiente de produção com a conta de teste, conforme o registro da equipe. Permanecem pendentes a instalação e a homologação definitiva no dispositivo do proprietário, a configuração da conta definitiva e a custódia recuperável da chave de assinatura. O APK preparado utiliza a conta de teste; não contém a chave privada de assinatura nem a senha da conta.
+
+A distribuição prevista é manual por APK, sem publicação na Google Play.
+
+### Melhorias futuras (fora do escopo desta entrega)
+
+- Atualização e ampliação do catálogo conforme as necessidades do proprietário.
+- Cópias de segurança independentes e exportação dos dados.
+- Relatórios comerciais por período e situação.
+- Personalização do modelo de PDF.
+- Registro de materiais e medidas, com eventual automação de cálculos após validação das regras com o proprietário.
 
 ## Cálculo dos orçamentos
 
@@ -292,4 +304,4 @@ A leitura de preços de produtos e serviços aceita números e valores históric
 
 O orçamento compara os totais em centavos. Por exemplo, um total gravado como `0.30000000000000004` equivale a R$ 0,30 para emissão e edição. Uma alteração de observações conserva o total bruto equivalente. Quando uma edição muda o total em centavos, ou quando o orçamento já exige revisão, o editor apresenta os dois valores antes da gravação. Cancelar mantém o documento original.
 
-O painel e a lista somam os valores conhecidos das propostas não recusadas e indicam quantos registros têm total a revisar. Um total ausente só pode ser reconstruído se houver itens com valores para o cálculo histórico. Um total explicitamente ilegível permanece pendente, mesmo quando há itens.
+O painel e a lista somam os valores conhecidos das propostas vigentes não recusadas e sinalizam registros que precisam de revisão. O resumo permanece indisponível até a primeira leitura completa da coleção. Se uma recarga posterior falhar, o valor conhecido é identificado como desatualizado. Registros históricos inconsistentes ficam disponíveis para consulta em **A revisar**, sem integrar os totais confirmados nem permitir a emissão de PDFs incorretos. Um total ausente só pode ser reconstruído se houver itens com valores para o cálculo histórico. Um total explicitamente ilegível permanece pendente, mesmo quando há itens.
